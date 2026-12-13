@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docu-signer-config
+data:
+  PORT: "47100"
+  WEB_DIST_DIR: dist/web
+  DB_DRIVER: node-postgres
+  STORAGE_DRIVER: s3
+  S3_BUCKET: docu-signer--files
+  S3_REGION: eu-central-1
+  APP_BASE_DOMAIN: docu-signer.coderoad.pl
+  APP_BASE_URL: https://docu-signer.coderoad.pl
+  SECURE_COOKIES: "true"
+  AUTH_RATE_LIMIT: "on"
+  AUTH_DISABLE_SIGNUP: "true"
+  RUN_MIGRATIONS: "true"

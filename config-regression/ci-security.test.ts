@@ -49,6 +49,21 @@ describe('workflow code and credential trust boundaries', () => {
     }
   });
 
+  it('publishes the immutable image with registry credentials only', () => {
+    const workflow = readWorkflow('release-image.yml');
+
+    expect(workflow).toContain('persist-credentials: false');
+    expect(workflow).toContain('contents: read');
+    expect(workflow).toContain("if: github.event_name != 'pull_request'");
+    expect(workflow).toContain('packages: write');
+    expect(workflow).toContain('GITHUB_TOKEN: ${{ github.token }}');
+    expect(workflow).toContain('docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin');
+    expect(workflow).not.toContain('secrets.');
+    expect(workflow).not.toMatch(/kubeconfig|kubectl/i);
+    expect(workflow).toContain('if [[ "$GITHUB_REF" == \'refs/heads/main\' ]]; then');
+    expect(workflow).toContain('containerimage.digest');
+  });
+
   it('proves the production deployment is on main before exposing smoke secrets', () => {
     const workflow = readWorkflow('post-deploy-smoke.yml');
     const mainCheckout = workflow.indexOf('ref: main');

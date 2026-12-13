@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { createDb } from '#adapters/db/client.js';
+import { createStandaloneDb } from '#adapters/db/client.js';
 import { createDocumentRepository } from '#adapters/db/documents-repository.js';
 import { createDocumentCommentRepository } from '#adapters/db/document-comments-repository.js';
 import { createDocumentLinkRepository } from '#adapters/db/document-links-repository.js';
@@ -34,6 +34,8 @@ import { createSesEmailPort } from '#adapters/email/ses.js';
 import { createSmtpEmailPort } from '#adapters/email/smtp.js';
 import { createNoopEmailPort } from '#adapters/email/noop.js';
 import { createLocalFsStorage } from '#adapters/storage/local-fs.js';
+import { createS3Storage } from '#adapters/storage/s3.js';
+import { readS3StorageSettings } from '#core/server/config.js';
 import { createVercelBlobStorage } from '#adapters/storage/vercel-blob.js';
 import { createUserPreferenceRepository } from '#adapters/db/user-preferences-repository.js';
 import { createTenantSettingsRepository } from '#adapters/db/tenant-settings-repository.js';
@@ -83,6 +85,7 @@ import type {
 import type { Env } from './env.js';
 
 export interface AppDeps {
+  close?: () => Promise<void>;
   auth: Auth;
   authPort: AuthPort;
   apiTokens: ApiTokenRepository;
@@ -188,6 +191,7 @@ export const selectStoragePort = (env: Env): StoragePort => {
     }
     return createVercelBlobStorage(env.BLOB_READ_WRITE_TOKEN);
   }
+  if (env.STORAGE_DRIVER === 's3') return createS3Storage(readS3StorageSettings(env));
   return createLocalFsStorage(env.STORAGE_LOCAL_PATH);
 };
 
@@ -209,7 +213,7 @@ export const selectPdfSealCredentials = (env: Env): PdfSealCredentials | null =>
 };
 
 export const createDeps = (env: Env): AppDeps => {
-  const db = createDb(env.DB_DRIVER, env.DATABASE_URL);
+  const { db, close } = createStandaloneDb(env.DB_DRIVER, env.DATABASE_URL);
   const tenantDomains = createTenantDomainRepository(db);
   const email = selectEmailPort(env);
   const emailConfigured = selectEmailConfigured(env);
@@ -277,6 +281,7 @@ export const createDeps = (env: Env): AppDeps => {
   });
 
   return {
+    close,
     auth,
     authPort: createAuthPort(auth),
     invitationAuth: createInvitationAuthPort(invitationProvisioningAuth),

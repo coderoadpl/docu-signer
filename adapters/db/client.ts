@@ -15,19 +15,14 @@ export interface StandaloneDb {
   readonly close: () => Promise<void>;
 }
 
-/**
- * The only place the concrete Postgres driver is chosen.
- * `node-postgres` — long-lived processes (Docker, local dev).
- * `neon-http`     — serverless (Vercel Functions), no connection pool to exhaust.
- */
-export const createDb = (driver: DbDriver, connectionString: string): Db => {
-  switch (driver) {
-    case 'neon-http':
-      return drizzleNeonHttp(neon(connectionString), { schema });
-    case 'node-postgres':
-      return drizzleNodePg(new pg.Pool({ connectionString }), { schema });
-  }
-};
+export const NODE_POSTGRES_POOL_OPTIONS = {
+  max: 5,
+  idleTimeoutMillis: 10_000,
+  connectionTimeoutMillis: 15_000,
+} as const;
+
+export const createDb = (driver: DbDriver, connectionString: string): Db =>
+  createStandaloneDb(driver, connectionString).db;
 
 export const createStandaloneDb = (
   driver: DbDriver,
@@ -40,7 +35,10 @@ export const createStandaloneDb = (
         close: () => Promise.resolve(),
       };
     case 'node-postgres': {
-      const pool = new pg.Pool({ connectionString });
+      const pool = new pg.Pool({ connectionString, ...NODE_POSTGRES_POOL_OPTIONS });
+      pool.on('error', (error: Error) => {
+        process.stderr.write(`Postgres pool lost an idle connection: ${error.message}\n`);
+      });
       return {
         db: drizzleNodePg(pool, { schema }),
         close: () => pool.end(),

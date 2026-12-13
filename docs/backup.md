@@ -9,11 +9,11 @@ the owner.
 
 The job writes a full, self-contained ZIP to the dedicated CodeRoad Shared
 Drive folder. It downloads the newest valid prior ZIP from Drive as a local
-mirror, then downloads only new or changed private Vercel Blobs. If no prior ZIP
-is valid, the log explicitly announces a full Blob download. A new archive is
-verified in Drive before retention moves older copies to Trash. Retention keeps
-seven distinct daily copies and one representative from each of the four most
-recent UTC weeks, preferring Sunday.
+mirror, then downloads only new or changed private objects from Vercel Blob
+or S3. If no prior ZIP is valid, the log explicitly announces a full download.
+A new archive is verified in Drive before retention moves older copies to Trash.
+Retention keeps seven distinct daily copies and one representative from each of
+the four most recent UTC weeks, preferring Sunday.
 
 The same folder contains `docu-signer-backup-transfer-ledger.json`. Before any
 Blob body is downloaded, the job reserves that run's planned bytes in this
@@ -26,10 +26,10 @@ metadata. Do not edit or delete the ledger during a month.
 
 - `database.sql`: plain
   `pg_dump --format=plain --no-owner --no-acl --exclude-schema=neon_auth`
-  output from the direct, unpooled Neon connection. The platform-provisioned
+  output from a direct, unpooled PostgreSQL connection. The platform-provisioned
   `neon_auth` schema is deliberately absent from every dump: the application
   never writes it, and the read-only backup role cannot lock its tables.
-- `blobs/<pathname>`: every private Vercel Blob at its exact logical pathname.
+- `blobs/<pathname>`: every private object at its exact logical pathname.
 - `blobs-manifest.json`: pathname, ETag, size, content type, and SHA-256 for each
   Blob.
 - `INDEX.txt`: human-readable document-to-file-to-`blobs/<pathname>` listing,
@@ -75,6 +75,20 @@ metadata. Do not edit or delete the ledger during a month.
    Enable GitHub Actions failure notifications for the repository owner. Once a
    month, confirm the newest timestamp and test the ZIP checksum listing.
 
+### Backup from self-hosted PostgreSQL and S3
+
+The existing cron configuration continues to work unchanged. The script prefers
+`BACKUP_DATABASE_URL` and falls back to `NEON_DATABASE_URL_UNPOOLED`; the selected
+URL must be direct and use `postgres://` or `postgresql://`. `BACKUP_STORAGE_DRIVER` defaults to `vercel-blob`, which requires `BLOB_READ_WRITE_TOKEN`. For `s3`, set
+`S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` (with optional `S3_ENDPOINT`
+and `S3_FORCE_PATH_STYLE` for S3-compatible stores outside AWS), without a Blob token. The backup
+identity needs `s3:ListBucket` on the bucket and `s3:GetObject` on its objects; the runtime and
+migration identities need `s3:ListBucket` on the bucket (so missing keys return 404 rather than 403)
+plus `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on the bucket objects. Supply
+the new settings to the backup process when switching drivers; the existing
+cron workflow is not migrated by this change. The ZIP format, checksum and
+index files, retention, and transfer ledger work the same way for both stores.
+
 Optional repository variables change the guards:
 `BACKUP_BLOB_MONTHLY_DOWNLOAD_LIMIT_BYTES` defaults to 5 GB and
 `BACKUP_DATABASE_DAILY_MAX_BYTES` defaults to 100 MB.
@@ -85,14 +99,15 @@ Optional repository variables change the guards:
    run `sha256sum --check SHA256SUMS`. Confirm every manifest entry has a matching
    `blobs/<pathname>` file and that the manifest count, byte totals, individual
    sizes, and SHA-256 values match. Stop on any mismatch.
-2. Create an empty target Neon database, preferably on the same or a newer
+2. Create an empty target PostgreSQL database, preferably on the same or a newer
    PostgreSQL major version, and copy its direct/unpooled URL. Restore with:
 
    ```bash
    psql "$TARGET_DATABASE_URL_UNPOOLED" -v ON_ERROR_STOP=1 -f database.sql
    ```
 
-3. Create an empty **private** Vercel Blob store. For every entry in
+3. Create an empty **private** object store. For S3, use the backup-directory
+   migration command in the next section. For Vercel Blob, for every entry in
    `blobs-manifest.json`, upload `blobs/<pathname>` with the existing Vercel Blob
    SDK using exactly:
    `put(pathname, stream, { access: 'private', addRandomSuffix: false, contentType, token })`.
@@ -103,12 +118,49 @@ Optional repository variables change the guards:
    in the new store with the manifest size and content type. Download and compare
    SHA-256 for every object. Investigate every `ORPHANS` entry before deciding
    whether to re-upload or discard it.
-5. Set the deployment's new `DATABASE_URL`, direct database URL, and Blob-store
-   token. Deploy, then smoke-test sign-in, document listing, preview, and
+5. Set the deployment's new `DATABASE_URL`, direct database URL, and storage
+   credentials. Deploy, then smoke-test sign-in, document listing, preview, and
    download. Re-enable user access and writes only after all checks pass.
 
-The Blob hostname may change during restore. No database rewrite is needed
-because `document_files.storage_key` stores the logical pathname.
+No database rewrite is needed when changing the storage provider or hostname:
+`document_files.storage_key` stores the logical pathname.
+
+## Copy between Blob and S3
+
+Run the migration from this repository with `pnpm exec tsx`. Supply the S3
+bucket, region and credentials through the environment; omit `S3_ENDPOINT`
+and `S3_FORCE_PATH_STYLE` to use the SDK defaults. Supply
+`BLOB_READ_WRITE_TOKEN` only for live Blob reads or writes.
+
+```bash
+pnpm exec tsx scripts/migrate-blobs-to-s3.ts --dry-run
+```
+
+Remove `--dry-run` to copy live Blob objects into S3. To restore an unpacked
+backup directory directly into S3 (without accessing Vercel Blob), run:
+
+```bash
+pnpm exec tsx scripts/migrate-blobs-to-s3.ts --from-backup-dir /path/to/unpacked-backup --verify-existing
+```
+
+To copy the S3 delta back to Blob during rollback:
+
+```bash
+pnpm exec tsx scripts/migrate-blobs-to-s3.ts --direction s3-to-blob --verify-existing
+```
+
+Run against a stable source and stop application writes for the final cutover
+or rollback pass. The script does not delete destination-only objects. A
+missing or differently sized destination object is copied; by default an
+existing object of the same size is skipped. Use `--verify-existing` on the
+final pass and when resuming an interrupted copy: it checks SHA-256 and content
+type on same-size objects and stops on a conflict rather than overwriting them.
+Every upload preserves the source key and content type and counts as copied
+only after a byte-length and SHA-256 readback. For backup directories, the
+script validates the manifest and checks each body it reads against the
+archived checksum before copying it. `--dry-run` prints object counts and
+planned bytes without writing; with `--verify-existing` it still downloads
+bodies for the requested comparisons.
 
 ## Free-plan guards and paid-tier triggers
 

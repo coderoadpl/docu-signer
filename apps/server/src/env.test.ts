@@ -94,6 +94,47 @@ const deployed = (): NodeJS.ProcessEnv => ({
   BETTER_AUTH_SECRET: 'a-real-production-secret-value',
 });
 
+describe('S3 runtime configuration', () => {
+  const s3 = {
+    STORAGE_DRIVER: 's3', S3_BUCKET: 'private-test', S3_REGION: 'us-east-1',
+    S3_ACCESS_KEY_ID: 'test-key', S3_SECRET_ACCESS_KEY: 'test-secret',
+  };
+
+  it('requires all four S3 connection settings when selected', () => {
+    const result = parseEnv({ ...localDev(), STORAGE_DRIVER: 's3' });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path[0])).toEqual([
+      'S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY',
+    ]);
+  });
+
+  it('defaults to virtual-hosted addressing and accepts a custom path-style endpoint', () => {
+    expect(parseEnv({ ...localDev(), ...s3 })).toMatchObject({ success: true, data: { S3_FORCE_PATH_STYLE: false } });
+    expect(parseEnv({ ...localDev(), ...s3, S3_ENDPOINT: 'https://storage.example.test', S3_FORCE_PATH_STYLE: 'true' }))
+      .toMatchObject({ success: true, data: { S3_ENDPOINT: 'https://storage.example.test', S3_FORCE_PATH_STYLE: true } });
+  });
+
+  it('rejects invalid endpoints and non-boolean path-style flags', () => {
+    expect(parseEnv({ ...localDev(), ...s3, S3_ENDPOINT: 's3://bucket' }).success).toBe(false);
+    expect(parseEnv({ ...localDev(), ...s3, S3_FORCE_PATH_STYLE: 'yes' }).success).toBe(false);
+  });
+
+  it('treats empty optional S3 and Blob env strings as unset', () => {
+    expect(
+      parseEnv({
+        ...localDev(),
+        STORAGE_DRIVER: 'local-fs',
+        S3_ENDPOINT: '',
+        S3_FORCE_PATH_STYLE: '',
+        BLOB_READ_WRITE_TOKEN: '',
+      }),
+    ).toMatchObject({ success: true, data: { S3_ENDPOINT: undefined, S3_FORCE_PATH_STYLE: false } });
+    expect(
+      parseEnv({ ...localDev(), ...s3, S3_ENDPOINT: '', S3_FORCE_PATH_STYLE: '' }),
+    ).toMatchObject({ success: true, data: { S3_ENDPOINT: undefined, S3_FORCE_PATH_STYLE: false } });
+  });
+});
+
 describe('production env hardening (B2)', () => {
   it('accepts the dev-only defaults in local dev', () => {
     expect(parseEnv(localDev()).success).toBe(true);

@@ -113,15 +113,23 @@ jobs:
       - name: Detect available token slots
         id: preflight
         # Only presence booleans are emitted — a slot secret's value is never
-        # echoed. Slot 1 must exist; 2 and 3 are wired-but-optional future slots.
+        # echoed. Slot 1 must exist; slots 2..7 are wired-but-optional failover slots.
         env:
           SLOT1: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_1 }}
           SLOT2: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_2 }}
           SLOT3: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_3 }}
+          SLOT4: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_4 }}
+          SLOT5: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_5 }}
+          SLOT6: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_6 }}
+          SLOT7: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_7 }}
         run: |
           [ -n "$SLOT1" ] && echo "has_slot_1=true" >> "$GITHUB_OUTPUT" || echo "has_slot_1=false" >> "$GITHUB_OUTPUT"
           [ -n "$SLOT2" ] && echo "has_slot_2=true" >> "$GITHUB_OUTPUT" || echo "has_slot_2=false" >> "$GITHUB_OUTPUT"
           [ -n "$SLOT3" ] && echo "has_slot_3=true" >> "$GITHUB_OUTPUT" || echo "has_slot_3=false" >> "$GITHUB_OUTPUT"
+          [ -n "$SLOT4" ] && echo "has_slot_4=true" >> "$GITHUB_OUTPUT" || echo "has_slot_4=false" >> "$GITHUB_OUTPUT"
+          [ -n "$SLOT5" ] && echo "has_slot_5=true" >> "$GITHUB_OUTPUT" || echo "has_slot_5=false" >> "$GITHUB_OUTPUT"
+          [ -n "$SLOT6" ] && echo "has_slot_6=true" >> "$GITHUB_OUTPUT" || echo "has_slot_6=false" >> "$GITHUB_OUTPUT"
+          [ -n "$SLOT7" ] && echo "has_slot_7=true" >> "$GITHUB_OUTPUT" || echo "has_slot_7=false" >> "$GITHUB_OUTPUT"
 
       - name: AI review — token slot 1
         id: try1
@@ -238,6 +246,110 @@ jobs:
           EXEC_LOG: ${{ runner.temp }}/claude-execution-output.json
         run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/failure-reason.sh"
 
+      - name: AI review — token slot 4
+        id: try4
+        if: steps.preflight.outputs.has_slot_4 == 'true' && steps.classify1.outputs.outcome != 'pass' && steps.classify1.outputs.outcome != 'fail' && steps.classify1r.outputs.outcome != 'pass' && steps.classify1r.outputs.outcome != 'fail' && steps.classify2.outputs.outcome != 'pass' && steps.classify2.outputs.outcome != 'fail' && steps.classify3.outputs.outcome != 'pass' && steps.classify3.outputs.outcome != 'fail'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@44423bdec74b97d67543eb16c110546762c110b2 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_4 }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: ${{ env.REVIEW_PROMPT }}
+          claude_args: ${{ env.CLAUDE_ARGS }}
+
+      - name: Classify slot 4
+        id: classify4
+        if: always()
+        env:
+          RAW: ${{ steps.try4.outputs.structured_output }}
+          TRY_OUTCOME: ${{ steps.try4.outcome }}
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/classify-review.sh"
+
+      - name: Slot 4 failure reason
+        if: steps.classify4.outputs.outcome == 'infra'
+        continue-on-error: true
+        env:
+          EXEC_LOG: ${{ runner.temp }}/claude-execution-output.json
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/failure-reason.sh"
+
+      - name: AI review — token slot 5
+        id: try5
+        if: steps.preflight.outputs.has_slot_5 == 'true' && steps.classify1.outputs.outcome != 'pass' && steps.classify1.outputs.outcome != 'fail' && steps.classify1r.outputs.outcome != 'pass' && steps.classify1r.outputs.outcome != 'fail' && steps.classify2.outputs.outcome != 'pass' && steps.classify2.outputs.outcome != 'fail' && steps.classify3.outputs.outcome != 'pass' && steps.classify3.outputs.outcome != 'fail' && steps.classify4.outputs.outcome != 'pass' && steps.classify4.outputs.outcome != 'fail'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@44423bdec74b97d67543eb16c110546762c110b2 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_5 }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: ${{ env.REVIEW_PROMPT }}
+          claude_args: ${{ env.CLAUDE_ARGS }}
+
+      - name: Classify slot 5
+        id: classify5
+        if: always()
+        env:
+          RAW: ${{ steps.try5.outputs.structured_output }}
+          TRY_OUTCOME: ${{ steps.try5.outcome }}
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/classify-review.sh"
+
+      - name: Slot 5 failure reason
+        if: steps.classify5.outputs.outcome == 'infra'
+        continue-on-error: true
+        env:
+          EXEC_LOG: ${{ runner.temp }}/claude-execution-output.json
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/failure-reason.sh"
+
+      - name: AI review — token slot 6
+        id: try6
+        if: steps.preflight.outputs.has_slot_6 == 'true' && steps.classify1.outputs.outcome != 'pass' && steps.classify1.outputs.outcome != 'fail' && steps.classify1r.outputs.outcome != 'pass' && steps.classify1r.outputs.outcome != 'fail' && steps.classify2.outputs.outcome != 'pass' && steps.classify2.outputs.outcome != 'fail' && steps.classify3.outputs.outcome != 'pass' && steps.classify3.outputs.outcome != 'fail' && steps.classify4.outputs.outcome != 'pass' && steps.classify4.outputs.outcome != 'fail' && steps.classify5.outputs.outcome != 'pass' && steps.classify5.outputs.outcome != 'fail'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@44423bdec74b97d67543eb16c110546762c110b2 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_6 }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: ${{ env.REVIEW_PROMPT }}
+          claude_args: ${{ env.CLAUDE_ARGS }}
+
+      - name: Classify slot 6
+        id: classify6
+        if: always()
+        env:
+          RAW: ${{ steps.try6.outputs.structured_output }}
+          TRY_OUTCOME: ${{ steps.try6.outcome }}
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/classify-review.sh"
+
+      - name: Slot 6 failure reason
+        if: steps.classify6.outputs.outcome == 'infra'
+        continue-on-error: true
+        env:
+          EXEC_LOG: ${{ runner.temp }}/claude-execution-output.json
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/failure-reason.sh"
+
+      - name: AI review — token slot 7
+        id: try7
+        if: steps.preflight.outputs.has_slot_7 == 'true' && steps.classify1.outputs.outcome != 'pass' && steps.classify1.outputs.outcome != 'fail' && steps.classify1r.outputs.outcome != 'pass' && steps.classify1r.outputs.outcome != 'fail' && steps.classify2.outputs.outcome != 'pass' && steps.classify2.outputs.outcome != 'fail' && steps.classify3.outputs.outcome != 'pass' && steps.classify3.outputs.outcome != 'fail' && steps.classify4.outputs.outcome != 'pass' && steps.classify4.outputs.outcome != 'fail' && steps.classify5.outputs.outcome != 'pass' && steps.classify5.outputs.outcome != 'fail' && steps.classify6.outputs.outcome != 'pass' && steps.classify6.outputs.outcome != 'fail'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@44423bdec74b97d67543eb16c110546762c110b2 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_7 }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: ${{ env.REVIEW_PROMPT }}
+          claude_args: ${{ env.CLAUDE_ARGS }}
+
+      - name: Classify slot 7
+        id: classify7
+        if: always()
+        env:
+          RAW: ${{ steps.try7.outputs.structured_output }}
+          TRY_OUTCOME: ${{ steps.try7.outcome }}
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/classify-review.sh"
+
+      - name: Slot 7 failure reason
+        if: steps.classify7.outputs.outcome == 'infra'
+        continue-on-error: true
+        env:
+          EXEC_LOG: ${{ runner.temp }}/claude-execution-output.json
+        run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/failure-reason.sh"
+
       - name: Post verdict to PR
         if: always()
         # Best-effort: a failed comment post must not flip a real PASS to RED.
@@ -248,11 +360,20 @@ jobs:
           O1: ${{ steps.classify1.outputs.outcome }}
           O1R: ${{ steps.classify1r.outputs.outcome }}
           O2: ${{ steps.classify2.outputs.outcome }}
-          O3: ${{ steps.classify3.outputs.outcome }}
+          # WHY: .trusted-review runs base.sha scripts, which only read O1..O3 until this change lands on main.
+          O3: ${{ (steps.classify3.outputs.outcome == 'pass' || steps.classify3.outputs.outcome == 'fail') && steps.classify3.outputs.outcome || (steps.classify4.outputs.outcome == 'pass' || steps.classify4.outputs.outcome == 'fail') && steps.classify4.outputs.outcome || (steps.classify5.outputs.outcome == 'pass' || steps.classify5.outputs.outcome == 'fail') && steps.classify5.outputs.outcome || (steps.classify6.outputs.outcome == 'pass' || steps.classify6.outputs.outcome == 'fail') && steps.classify6.outputs.outcome || (steps.classify7.outputs.outcome == 'pass' || steps.classify7.outputs.outcome == 'fail') && steps.classify7.outputs.outcome || steps.classify3.outputs.outcome }}
+          O4: ${{ steps.classify4.outputs.outcome }}
+          O5: ${{ steps.classify5.outputs.outcome }}
+          O6: ${{ steps.classify6.outputs.outcome }}
+          O7: ${{ steps.classify7.outputs.outcome }}
           OUT1: ${{ steps.try1.outputs.structured_output }}
           OUT1R: ${{ steps.try1r.outputs.structured_output }}
           OUT2: ${{ steps.try2.outputs.structured_output }}
-          OUT3: ${{ steps.try3.outputs.structured_output }}
+          OUT3: ${{ (steps.classify3.outputs.outcome == 'pass' || steps.classify3.outputs.outcome == 'fail') && steps.try3.outputs.structured_output || (steps.classify4.outputs.outcome == 'pass' || steps.classify4.outputs.outcome == 'fail') && steps.try4.outputs.structured_output || (steps.classify5.outputs.outcome == 'pass' || steps.classify5.outputs.outcome == 'fail') && steps.try5.outputs.structured_output || (steps.classify6.outputs.outcome == 'pass' || steps.classify6.outputs.outcome == 'fail') && steps.try6.outputs.structured_output || (steps.classify7.outputs.outcome == 'pass' || steps.classify7.outputs.outcome == 'fail') && steps.try7.outputs.structured_output || steps.try3.outputs.structured_output }}
+          OUT4: ${{ steps.try4.outputs.structured_output }}
+          OUT5: ${{ steps.try5.outputs.structured_output }}
+          OUT6: ${{ steps.try6.outputs.structured_output }}
+          OUT7: ${{ steps.try7.outputs.structured_output }}
           EXEC_LOG: ${{ runner.temp }}/claude-execution-output.json
           MODEL_ARG: ${{ vars.AI_REVIEW_MODEL || 'sonnet' }}
         run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/post-review.sh"
@@ -265,5 +386,9 @@ jobs:
           O1: ${{ steps.classify1.outputs.outcome }}
           O1R: ${{ steps.classify1r.outputs.outcome }}
           O2: ${{ steps.classify2.outputs.outcome }}
-          O3: ${{ steps.classify3.outputs.outcome }}
+          O3: ${{ (steps.classify3.outputs.outcome == 'pass' || steps.classify3.outputs.outcome == 'fail') && steps.classify3.outputs.outcome || (steps.classify4.outputs.outcome == 'pass' || steps.classify4.outputs.outcome == 'fail') && steps.classify4.outputs.outcome || (steps.classify5.outputs.outcome == 'pass' || steps.classify5.outputs.outcome == 'fail') && steps.classify5.outputs.outcome || (steps.classify6.outputs.outcome == 'pass' || steps.classify6.outputs.outcome == 'fail') && steps.classify6.outputs.outcome || (steps.classify7.outputs.outcome == 'pass' || steps.classify7.outputs.outcome == 'fail') && steps.classify7.outputs.outcome || steps.classify3.outputs.outcome }}
+          O4: ${{ steps.classify4.outputs.outcome }}
+          O5: ${{ steps.classify5.outputs.outcome }}
+          O6: ${{ steps.classify6.outputs.outcome }}
+          O7: ${{ steps.classify7.outputs.outcome }}
         run: bash "$GITHUB_WORKSPACE/.trusted-review/.github/scripts/gate-review.sh"

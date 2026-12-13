@@ -1,0 +1,102 @@
+name: release-image
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and verify container boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --load \
+            --build-arg "APP_COMMIT_SHA=${GITHUB_SHA}" \
+            --tag docu-signer:verify .
+          docker network create docu-signer-verify-net
+          trap 'docker logs docu-signer-verify || true; docker rm -f docu-signer-verify docu-signer-verify-db >/dev/null 2>&1 || true; docker network rm docu-signer-verify-net >/dev/null 2>&1 || true' EXIT
+          docker run -d --name docu-signer-verify-db \
+            --network docu-signer-verify-net \
+            -e POSTGRES_USER=docu \
+            -e POSTGRES_PASSWORD=docu \
+            -e POSTGRES_DB=docu \
+            public.ecr.aws/docker/library/postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+          for _ in $(seq 1 30); do
+            if docker exec docu-signer-verify-db pg_isready -U docu -d docu >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker run -d --name docu-signer-verify \
+            --network docu-signer-verify-net \
+            --read-only --tmpfs /tmp \
+            -p 127.0.0.1:47100:47100 \
+            -e RUN_MIGRATIONS=true \
+            -e DB_DRIVER=node-postgres \
+            -e DATABASE_URL=postgresql://docu:docu@docu-signer-verify-db:5432/docu \
+            -e STORAGE_DRIVER=local-fs \
+            -e BETTER_AUTH_SECRET=ci-container-verify-secret-0123456789 \
+            -e APP_BASE_DOMAIN=localhost \
+            -e APP_BASE_URL=http://127.0.0.1:47100 \
+            docu-signer:verify
+          for _ in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:47100/api/health/ready >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:47100/api/health/ready
+          curl -fsS http://127.0.0.1:47100/api/health/live
+          curl -fsS http://127.0.0.1:47100/ >/dev/null
+          docker stop -t 15 docu-signer-verify
+          test "$(docker inspect --format '{{.State.ExitCode}}' docu-signer-verify)" = "0"
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/coderoadpl/docu-signer
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Authenticate to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Publish image and record digest
+        shell: bash
+        run: |
+          tags=(--tag "${IMAGE}:sha-${GITHUB_SHA}")
+          if [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
+            tags+=(--tag "${IMAGE}:main")
+          fi
+          docker buildx build --platform linux/amd64 --push \
+            --build-arg "APP_COMMIT_SHA=${GITHUB_SHA}" \
+            "${tags[@]}" --metadata-file "$RUNNER_TEMP/app.json" .
+          digest=$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/app.json")
+          printf 'Image: %s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"

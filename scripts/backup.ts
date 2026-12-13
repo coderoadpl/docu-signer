@@ -20,20 +20,24 @@ import { pathToFileURL } from 'node:url';
 
 import { z } from 'zod';
 
+import { createS3BackupStorage } from '#adapters/storage/s3.js';
 import { createVercelBlobBackupStorage } from '#adapters/storage/vercel-blob.js';
-import { backupEnvSchema } from '#core/server/config.js';
+import { backupEnvSchema, readS3StorageSettings } from '#core/server/config.js';
 import type { BackupStoragePort } from '#core/server/index.js';
 
 import {
   diffManifest,
   formatArchiveName,
   inventoriesMatch,
+  manifestItemSchema,
   monthKey,
   monthlyTransferGuard,
   parseArchiveName,
   pgEnvFromDatabaseUrl,
   renderBackupIndex,
+  safeBlobPath,
   selectRetention,
+  sha256Schema,
   type BackupIndexRow,
   type BlobInventoryItem,
   type BlobManifestItem,
@@ -48,16 +52,7 @@ const FORMAT_VERSION = 1;
 const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 const TRANSFER_LEDGER_NAME = 'docu-signer-backup-transfer-ledger.json';
 
-const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 const byteStringSchema = z.string().regex(/^\d+$/);
-
-const manifestItemSchema = z.object({
-  pathname: z.string().min(1),
-  etag: z.string().min(1),
-  sizeBytes: z.number().int().nonnegative(),
-  contentType: z.string().min(1),
-  sha256: sha256Schema,
-});
 
 const backupMetadataSchema = z.object({
   formatVersion: z.literal(FORMAT_VERSION),
@@ -131,8 +126,6 @@ const driveListSchema = z.object({
   nextPageToken: z.string().min(1).optional(),
   files: z.array(driveFileSchema),
 });
-
-type BackupEnv = z.infer<typeof backupEnvSchema>;
 
 interface CommandOptions {
   readonly cwd?: string;
@@ -238,20 +231,6 @@ const sha256File = async (path: string): Promise<string> => {
   } finally {
     await handle.close();
   }
-};
-
-const safeBlobPath = (pathname: string): readonly string[] => {
-  const parts = pathname.split('/');
-  if (
-    pathname.startsWith('/') ||
-    pathname.includes('\\') ||
-    pathname.includes('\n') ||
-    pathname.includes('\r') ||
-    parts.some((part) => part.length === 0 || part === '.' || part === '..')
-  ) {
-    throw new Error('Blob inventory contains an unsafe pathname');
-  }
-  return parts;
 };
 
 const validateArchiveEntryNames = (entries: string): void => {
@@ -644,10 +623,10 @@ const listAllBlobs = async (storage: BackupStoragePort): Promise<BlobInventoryIt
   let cursor: string | null = null;
   do {
     const page = await storage.listPage(cursor);
-    if (!page.ok) throw new Error('Vercel Blob inventory listing failed');
+    if (!page.ok) throw new Error('Storage inventory listing failed');
     items.push(...page.value.items);
     cursor = page.value.nextCursor;
-    if (cursor && seenCursors.has(cursor)) throw new Error('Vercel Blob pagination cursor repeated');
+    if (cursor && seenCursors.has(cursor)) throw new Error('Storage pagination cursor repeated');
     if (cursor) seenCursors.add(cursor);
   } while (cursor !== null);
   for (const item of items) safeBlobPath(item.pathname);
@@ -783,7 +762,7 @@ const loadPreviousBackup = async (
 
   await mkdir(join(bundleDir, 'blobs'), { recursive: true });
   process.stdout.write(
-    'No valid previous Drive backup is available; falling back to a full Vercel Blob download.\n',
+    'No valid previous Drive backup is available; falling back to a full object download.\n',
   );
   return null;
 };
@@ -817,13 +796,13 @@ const downloadBlob = async (
   item: BlobInventoryItem,
 ): Promise<BlobManifestItem> => {
   const result = await storage.getStream(item.pathname);
-  if (!result.ok || !result.value) throw new Error('A listed Vercel Blob could not be downloaded');
+  if (!result.ok || !result.value) throw new Error('A listed storage object could not be downloaded');
   if (
     result.value.pathname !== item.pathname ||
     result.value.etag !== item.etag ||
     result.value.sizeBytes !== item.sizeBytes
   ) {
-    throw new Error('Vercel Blob metadata changed during download');
+    throw new Error('Storage object metadata changed during download');
   }
   const target = blobFilePath(bundleDir, item.pathname);
   const temporary = `${target}.download-${randomUUID()}`;
@@ -837,7 +816,7 @@ const downloadBlob = async (
       digest,
       item.sizeBytes,
     );
-    if (bytesWritten !== item.sizeBytes) throw new Error('Vercel Blob download size mismatch');
+    if (bytesWritten !== item.sizeBytes) throw new Error('Storage object download size mismatch');
   } catch (cause) {
     await handle.close();
     await rm(temporary, { force: true });
@@ -857,12 +836,12 @@ const downloadBlob = async (
 const restoreText = `Docu Signer backup format ${FORMAT_VERSION}
 
 1. Stop application writes. Verify every entry in SHA256SUMS and every blob size/hash in blobs-manifest.json.
-2. Create an empty Neon database on the same or a newer PostgreSQL major version. Restore with:
+2. Create an empty target PostgreSQL database on the same or a newer PostgreSQL major version. Restore with:
    psql "$TARGET_DATABASE_URL_UNPOOLED" -v ON_ERROR_STOP=1 -f database.sql
    The dump deliberately omits the platform-provisioned neon_auth schema (the app never writes it); a platform-managed target recreates it on its own.
-3. Create an empty private Vercel Blob store. For every manifest entry upload blobs/<pathname> with put(pathname, stream, { access: 'private', addRandomSuffix: false, contentType }).
+3. Create an empty private object store. For S3, use scripts/migrate-blobs-to-s3.ts with --from-backup-dir. For Vercel Blob, upload each manifest entry with private access, no random suffix, and its original content type.
 4. Use INDEX.txt to identify document files during triage. Verify every restored document_files.storage_key exists and matches the manifest size, content type, and SHA-256.
-5. Configure the new database URLs and Blob token, deploy, and smoke-test sign-in, document listing, preview, and download before allowing writes.
+5. Configure the new database URLs and storage credentials, deploy, and smoke-test sign-in, document listing, preview, and download before allowing writes.
 `;
 
 const writeBundleMetadata = async (
@@ -927,21 +906,22 @@ const pruneDriveBackups = async (
   return removed;
 };
 
-const assertDirectDatabaseUrl = (databaseUrl: string): void => {
-  const url = new URL(databaseUrl);
-  if (!url.protocol.startsWith('postgres') || url.hostname.includes('-pooler')) {
-    throw new Error('NEON_DATABASE_URL_UNPOOLED must be a direct PostgreSQL connection string');
-  }
+const selectBackupStorage = (env: z.output<typeof backupEnvSchema>): BackupStoragePort => {
+  if (env.BACKUP_STORAGE_DRIVER === 's3') return createS3BackupStorage(readS3StorageSettings(env));
+  if (!env.BLOB_READ_WRITE_TOKEN) throw new Error('BLOB_READ_WRITE_TOKEN is required for vercel-blob backups');
+  return createVercelBlobBackupStorage(env.BLOB_READ_WRITE_TOKEN);
 };
 
 const main = async (): Promise<void> => {
-  const env: BackupEnv = backupEnvSchema.parse(process.env);
-  assertDirectDatabaseUrl(env.NEON_DATABASE_URL_UNPOOLED);
+  const env = backupEnvSchema.parse(process.env);
+  const databaseUrl = env.BACKUP_DATABASE_URL ?? env.NEON_DATABASE_URL_UNPOOLED;
+  if (!databaseUrl) throw new Error('Set BACKUP_DATABASE_URL or NEON_DATABASE_URL_UNPOOLED');
+  const storage = selectBackupStorage(env);
   const startedAt = new Date();
-  const database = await databaseDetails(env.NEON_DATABASE_URL_UNPOOLED);
+  const database = await databaseDetails(databaseUrl);
   if (database.sizeBytes > env.BACKUP_DATABASE_DAILY_MAX_BYTES) {
     process.stdout.write(
-      `WARNING: backup skipped because database size ${database.sizeBytes} bytes exceeds the daily egress guard ${env.BACKUP_DATABASE_DAILY_MAX_BYTES} bytes. Switch the workflow to weekly or upgrade Neon before retrying.\n`,
+      `WARNING: backup skipped because database size ${database.sizeBytes} bytes exceeds the daily egress guard ${env.BACKUP_DATABASE_DAILY_MAX_BYTES} bytes. Switch the workflow to weekly or review the database egress allowance before retrying.\n`,
     );
     return;
   }
@@ -955,15 +935,14 @@ const main = async (): Promise<void> => {
     const driveFiles = await drive.listBackups();
     const ledger = await drive.transferLedger();
     const previous = await loadPreviousBackup(drive, driveFiles, workDir, bundleDir);
-    const storage = createVercelBlobBackupStorage(env.BLOB_READ_WRITE_TOKEN);
     const databaseSql = join(bundleDir, 'database.sql');
 
     let stableInventory: readonly BlobInventoryItem[] | null = null;
     let backupIndexRows: readonly BackupIndexRow[] | null = null;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const before = await listAllBlobs(storage);
-      await dumpDatabase(env.NEON_DATABASE_URL_UNPOOLED, databaseSql);
-      const indexRows = await readBackupIndexRows(env.NEON_DATABASE_URL_UNPOOLED);
+      await dumpDatabase(databaseUrl, databaseSql);
+      const indexRows = await readBackupIndexRows(databaseUrl);
       const after = await listAllBlobs(storage);
       if (inventoriesMatch(before, after)) {
         stableInventory = after;

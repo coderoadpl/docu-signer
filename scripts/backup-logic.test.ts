@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { backupEnvSchema } from '#core/server/config.js';
+
 import {
   diffManifest,
   formatArchiveName,
@@ -99,6 +101,57 @@ describe('backup manifest diffing', () => {
   });
 });
 
+describe('backup configuration', () => {
+  const drive = { GOOGLE_SERVICE_ACCOUNT_JSON: '{}', GOOGLE_DRIVE_FOLDER_ID: 'backup-folder' };
+  const directUrl = 'postgresql://backup:example@postgres.example.test/app';
+
+  it('continues to accept the original Blob and Neon configuration', () => {
+    const result = backupEnvSchema.parse({ ...drive, NEON_DATABASE_URL_UNPOOLED: directUrl, BLOB_READ_WRITE_TOKEN: 'blob-test' });
+    expect(result).toMatchObject({ BACKUP_STORAGE_DRIVER: 'vercel-blob', NEON_DATABASE_URL_UNPOOLED: directUrl });
+  });
+
+  it('accepts a neutral database URL and S3 without a Blob token or custom endpoint', () => {
+    const result = backupEnvSchema.parse({
+      ...drive, BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3', S3_BUCKET: 'test-bucket',
+      S3_REGION: 'us-east-1', S3_ACCESS_KEY_ID: 'test-key', S3_SECRET_ACCESS_KEY: 'test-secret',
+    });
+    expect(result).toMatchObject({ BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3', S3_FORCE_PATH_STYLE: false });
+  });
+
+  it('treats empty optional env strings from CI workflows as unset', () => {
+    const s3 = backupEnvSchema.parse({
+      ...drive,
+      BACKUP_DATABASE_URL: directUrl,
+      NEON_DATABASE_URL_UNPOOLED: '',
+      BACKUP_STORAGE_DRIVER: 's3',
+      BLOB_READ_WRITE_TOKEN: '',
+      S3_BUCKET: 'test-bucket',
+      S3_REGION: 'us-east-1',
+      S3_ACCESS_KEY_ID: 'test-key',
+      S3_SECRET_ACCESS_KEY: 'test-secret',
+      S3_ENDPOINT: '',
+      S3_FORCE_PATH_STYLE: '',
+    });
+    expect(s3).toMatchObject({ BACKUP_DATABASE_URL: directUrl, S3_ENDPOINT: undefined, S3_FORCE_PATH_STYLE: false });
+    const legacy = backupEnvSchema.parse({
+      ...drive,
+      BACKUP_DATABASE_URL: '',
+      NEON_DATABASE_URL_UNPOOLED: directUrl,
+      BLOB_READ_WRITE_TOKEN: 'blob-test',
+    });
+    expect(legacy).toMatchObject({ NEON_DATABASE_URL_UNPOOLED: directUrl, BACKUP_STORAGE_DRIVER: 'vercel-blob' });
+  });
+
+  it('requires one database URL and the settings specific to the selected store', () => {
+    const blob = backupEnvSchema.safeParse(drive);
+    expect(blob.error?.issues.map((issue) => issue.path[0])).toEqual(['BACKUP_DATABASE_URL', 'BLOB_READ_WRITE_TOKEN']);
+    const s3 = backupEnvSchema.safeParse({ ...drive, BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3' });
+    expect(s3.error?.issues.map((issue) => issue.path[0])).toEqual([
+      'S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY',
+    ]);
+  });
+});
+
 describe('backup PostgreSQL env decomposition', () => {
   it('decomposes a full Neon-style direct database URL', () => {
     expect(
@@ -141,14 +194,16 @@ describe('backup PostgreSQL env decomposition', () => {
 
   it('rejects non-direct or incomplete database URLs', () => {
     for (const databaseUrl of [
+      'not-a-url',
       'mysql://user:pass@localhost/app',
+      'postgres-other://user:pass@localhost/app',
       'postgresql://user:pass@ep-autumn-haze-pooler.us-east-2.aws.neon.tech/app',
       'postgresql://user:pass@localhost',
       'postgresql://:pass@localhost/app',
       'postgresql://user@localhost/app',
     ]) {
       expect(() => pgEnvFromDatabaseUrl(databaseUrl)).toThrow(
-        'NEON_DATABASE_URL_UNPOOLED must be a direct PostgreSQL connection string',
+        'Backup database URL must be a direct PostgreSQL connection string',
       );
     }
   });

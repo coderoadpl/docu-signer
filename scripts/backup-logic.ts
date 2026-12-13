@@ -1,3 +1,29 @@
+import { z } from 'zod';
+
+export const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const manifestItemSchema = z.object({
+  pathname: z.string().min(1),
+  etag: z.string().min(1),
+  sizeBytes: z.number().int().nonnegative(),
+  contentType: z.string().min(1),
+  sha256: sha256Schema,
+});
+
+export const safeBlobPath = (pathname: string): readonly string[] => {
+  const parts = pathname.split('/');
+  if (
+    pathname.startsWith('/') ||
+    pathname.includes('\\') ||
+    pathname.includes('\n') ||
+    pathname.includes('\r') ||
+    parts.some((part) => part.length === 0 || part === '.' || part === '..')
+  ) {
+    throw new Error('Blob inventory contains an unsafe pathname');
+  }
+  return parts;
+};
+
 export interface BlobInventoryItem {
   readonly pathname: string;
   readonly etag: string;
@@ -91,7 +117,7 @@ export const inventoriesMatch = (
   });
 };
 
-const directDatabaseUrlError = 'NEON_DATABASE_URL_UNPOOLED must be a direct PostgreSQL connection string';
+const directDatabaseUrlError = 'Backup database URL must be a direct PostgreSQL connection string';
 
 const requiredUrlPart = (value: string): string => {
   if (value.length === 0) throw new Error(directDatabaseUrlError);
@@ -107,8 +133,8 @@ export interface PgDatabaseEnv extends Record<string, string> {
 }
 
 export const pgEnvFromDatabaseUrl = (databaseUrl: string): PgDatabaseEnv => {
-  const url = new URL(databaseUrl);
-  if (!url.protocol.startsWith('postgres') || url.hostname.includes('-pooler')) {
+  const url = URL.parse(databaseUrl);
+  if (!url || !['postgresql:', 'postgres:'].includes(url.protocol) || url.hostname.toLowerCase().includes('-pooler')) {
     throw new Error(directDatabaseUrlError);
   }
   const databaseName = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;

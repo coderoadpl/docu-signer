@@ -1,4 +1,4 @@
-# agentproofarch — rules for agents
+# docu-signer — rules for agents
 
 Architecture spec: `docs/prd-agentproofarch-foundation.md` (see also `docs/architecture.md`) (§3 is normative).
 
@@ -190,8 +190,8 @@ Per-layer one-screen summaries live beside the code — [`core/CLAUDE.md`](core/
   the CLI's read-only `document verify-seal` command constructs the PDF seal
   verification adapter, and the standalone DB/ops entrypoints `adapters/db/migrate.ts`,
   `adapters/db/seed.ts`, `adapters/db/seed-deploy.ts`, and
-  `scripts/backup.ts` are sanctioned composition points outside the server
-  root. Backup runs from the private `docu-signer--backup` repo's cron without
+  `scripts/backup.ts` and `scripts/migrate-blobs-to-s3.ts` are sanctioned
+  composition points outside the server root. Backup runs from the private `docu-signer--backup` repo's cron without
   the server. Seed needs the real auth and
   database adapters to hash credentials and persist bootstrap data, just as
   migrate needs the real database adapter.

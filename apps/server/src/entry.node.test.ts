@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type CloseCallback = (error?: Error) => void;
 
 interface StaticContext {
   header: (name: string, value: string) => void;
@@ -30,15 +32,24 @@ const h = vi.hoisted(() => {
     internalApp,
     buildApp: vi.fn(() => app),
     buildInternalApp: vi.fn(() => internalApp),
-    createDeps: vi.fn(() => ({ marker: 'deps' })),
+    createDeps: vi.fn<() => { marker: string; close?: () => Promise<void> }>(),
+    closeDb: vi.fn<() => Promise<void>>(),
+    flush: vi.fn<() => Promise<void>>(),
+    publicClose: vi.fn<(callback: CloseCallback) => void>(),
+    internalClose: vi.fn<(callback: CloseCallback) => void>(),
+    on: vi.fn<(signal: NodeJS.Signals, listener: () => void) => void>(),
+    exit: vi.fn(),
     loadEnv: vi.fn(() => env),
     serve: vi.fn(),
     serveStatic: vi.fn<(options: StaticOptions) => StaticOptions>((options) => options),
-    startServerObservability: vi.fn(),
+    startServerObservability: vi.fn<() => (() => Promise<void>) | undefined>(),
     warnIfDistStale: vi.fn(),
   };
 });
 
+vi.mock('node:process', () => ({
+  default: { cwd: () => '/repo', on: h.on, exit: h.exit },
+}));
 vi.mock('@hono/node-server', () => ({ serve: h.serve }));
 vi.mock('@hono/node-server/serve-static', () => ({ serveStatic: h.serveStatic }));
 vi.mock('./app.js', () => ({ buildApp: h.buildApp }));
@@ -52,12 +63,32 @@ vi.mock('./observability.js', () => ({
 
 const importEntry = () => import('./entry.node.js');
 
+const signal = (name: NodeJS.Signals): void => {
+  const listener = h.on.mock.calls.find(([registered]) => registered === name)?.[1];
+  if (!listener) throw new Error(`Missing ${name} handler`);
+  listener();
+};
+
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  h.createDeps.mockReturnValue({ marker: 'deps' });
+  h.startServerObservability.mockReturnValue(undefined);
+  h.closeDb.mockReset().mockResolvedValue(undefined);
+  h.flush.mockReset().mockResolvedValue(undefined);
+  h.publicClose.mockReset().mockImplementation((callback) => callback());
+  h.internalClose.mockReset().mockImplementation((callback) => callback());
+  h.serve.mockReset().mockImplementation(({ port }: { port: number }) => ({
+    close: port === h.env.PORT ? h.publicClose : h.internalClose,
+  }));
   h.env.PORT = 47100;
   h.env.INTERNAL_PORT = undefined;
   h.env.WEB_DIST_DIR = '/web-dist';
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('entry.node composition', () => {
@@ -120,5 +151,88 @@ describe('entry.node composition', () => {
 
     await expect(importEntry()).rejects.toThrow('port unavailable');
     expect(h.buildInternalApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('entry.node shutdown', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    h.createDeps.mockReturnValue({ marker: 'deps', close: h.closeDb });
+    h.startServerObservability.mockReturnValue(h.flush);
+  });
+
+  it('drains both listeners before closing the database and flushing, once across signals', async () => {
+    h.env.INTERNAL_PORT = 47101;
+    await importEntry();
+    h.publicClose.mockImplementation(() => {});
+    h.internalClose.mockImplementation(() => {});
+
+    signal('SIGTERM');
+    signal('SIGINT');
+    signal('SIGTERM');
+    expect(h.publicClose).toHaveBeenCalledOnce();
+    expect(h.internalClose).toHaveBeenCalledOnce();
+    h.publicClose.mock.calls[0]?.[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.closeDb).not.toHaveBeenCalled();
+    h.internalClose.mock.calls[0]?.[0]();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(h.closeDb).toHaveBeenCalledOnce();
+    expect(h.closeDb).toHaveBeenCalledBefore(h.flush);
+    expect(h.flush).toHaveBeenCalledOnce();
+    expect(h.flush).toHaveBeenCalledBefore(h.exit);
+    expect(h.exit).toHaveBeenCalledExactlyOnceWith(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('handles SIGINT without optional hooks or an internal listener', async () => {
+    h.createDeps.mockReturnValue({ marker: 'deps' });
+    h.startServerObservability.mockReturnValue(undefined);
+    await importEntry();
+    signal('SIGINT');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(h.publicClose).toHaveBeenCalledOnce();
+    expect(h.internalClose).not.toHaveBeenCalled();
+    expect(h.exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it('attempts cleanup and exits nonzero when the HTTP drain times out', async () => {
+    h.publicClose.mockImplementation(() => {});
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await importEntry();
+    signal('SIGTERM');
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(h.closeDb).toHaveBeenCalledOnce();
+    expect(h.flush).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledWith('Graceful shutdown failed:', new Error('HTTP drain timed out'));
+    expect(h.exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('attempts remaining cleanup after listener and database close failures', async () => {
+    h.publicClose.mockImplementation((callback) => callback(new Error('listener failure')));
+    h.closeDb.mockRejectedValue(new Error('database close failure'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await importEntry();
+    signal('SIGTERM');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(h.closeDb).toHaveBeenCalledOnce();
+    expect(h.flush).toHaveBeenCalledOnce();
+    expect(h.exit).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('exits nonzero when cleanup hangs past the shutdown deadline', async () => {
+    h.flush.mockImplementation(() => new Promise(() => {}));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await importEntry();
+    signal('SIGTERM');
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(log).toHaveBeenCalledWith('Graceful shutdown timed out');
+    expect(h.exit).toHaveBeenCalledExactlyOnceWith(1);
   });
 });

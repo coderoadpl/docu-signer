@@ -148,7 +148,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow (~5
   (dead files + dependency hygiene), `doc-lint`
   (docs ↔ enforcer-config, injected counts, env-schema ↔ `.env.example`,
   server ↔ Vercel CSP sync, dead links), and vitest with coverage across
-  **<!--count:test-files-->119<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->122<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `agentproofarch_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → document archive →
@@ -171,7 +171,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # Chromium all specs + WebKit documents over the real stack
 ```
 
-<!--count:config-regression-->43<!--/count--> config-regression probes guard the
+<!--count:config-regression-->45<!--/count--> config-regression probes guard the
 covered boundary rules — most feed a violating fixture and
 assert the gate still goes red, a few are structural rule-presence checks rather
 than fixture-feeding probes — so you can't silently delete one of those rules and
@@ -189,8 +189,9 @@ tenant-scoped use-case takes `ctx.identity` and every repository call requires
 
 The Vercel serverless target remains available through `vercel.json` and
 `api/index.ts`, with Neon selected by `DB_DRIVER=neon-http`. The deploy seed
-binds `APP_BASE_DOMAIN` to the fixed `default` tenant. This fork does not ship
-tenant-domain management or a self-host deployment package.
+binds `APP_BASE_DOMAIN` to the fixed `default` tenant. A separate [container
+and Kubernetes package](deploy/k8s/README.md) runs Node with PostgreSQL and S3;
+adding that package does not switch the active deployment.
 
 ## Backups
 

@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 
 import { z } from 'zod';
 
-import { DEV_ONLY_SECRET, serverEnvSchema, type ServerEnvParsed } from '#core/server/config.js';
+import { DEV_ONLY_SECRET, serverEnvSchema, validateS3Credentials, type ServerEnvParsed } from '#core/server/config.js';
 
 export { DEV_ONLY_SECRET };
 
@@ -40,6 +40,7 @@ const envSchema = serverEnvSchema.superRefine((data, ctx) => {
       message: 'BLOB_READ_WRITE_TOKEN is required for vercel-blob storage',
     });
   }
+  if (data.STORAGE_DRIVER === 's3') validateS3Credentials(data, ctx);
   if (data.STORAGE_DRIVER === 'local-fs' && !isAbsolute(data.STORAGE_LOCAL_PATH)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
