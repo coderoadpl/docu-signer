@@ -1,4 +1,6 @@
-import { serve } from '@hono/node-server';
+import process from 'node:process';
+
+import { serve, type ServerType } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 
 import { buildApp } from './app.js';
@@ -8,7 +10,7 @@ import { loadEnv } from './env.js';
 import { buildInternalApp } from './internal-app.js';
 import { startServerObservability } from './observability.js';
 
-startServerObservability();
+const flush = startServerObservability();
 
 const env = loadEnv();
 const deps = createDeps(env);
@@ -43,7 +45,7 @@ app.get(
   }),
 );
 
-serve({ fetch: app.fetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
+const publicServer = serve({ fetch: app.fetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
   console.log(`agentproofarch listening on http://localhost:${info.port}`);
 });
 
@@ -51,8 +53,62 @@ serve({ fetch: app.fetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
 // on its own port reachable only on the compose container network (never
 // published). Starts only when INTERNAL_PORT is set — dev/smoke/e2e/Vercel don't
 // set it, so this endpoint exists on the self-host target alone.
-if (env.INTERNAL_PORT !== undefined) {
-  serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: '0.0.0.0' }, (info) => {
-    console.log(`agentproofarch internal control plane on :${info.port}`);
+const internalServer = env.INTERNAL_PORT === undefined
+  ? undefined
+  : serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: '0.0.0.0' }, (info) => {
+      console.log(`agentproofarch internal control plane on :${info.port}`);
+    });
+
+const HTTP_DRAIN_TIMEOUT_MS = 10_000;
+const SHUTDOWN_TIMEOUT_MS = 20_000;
+
+const closeServer = (server: ServerType): Promise<void> =>
+  new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+
+const drainServers = async (): Promise<void> => {
+  const servers = internalServer ? [publicServer, internalServer] : [publicServer];
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const results = await Promise.race([
+      Promise.allSettled(servers.map(closeServer)),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('HTTP drain timed out')), HTTP_DRAIN_TIMEOUT_MS);
+      }),
+    ]);
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+let shuttingDown = false;
+const shutdown = async (): Promise<void> => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const deadline = setTimeout(() => {
+    console.error('Graceful shutdown timed out');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+
+  let exitCode = 0;
+  for (const step of [drainServers, deps.close, flush]) {
+    try {
+      await step?.();
+    } catch (cause) {
+      console.error('Graceful shutdown failed:', cause);
+      exitCode = 1;
+    }
+  }
+  clearTimeout(deadline);
+  process.exit(exitCode);
+};
+
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    void shutdown();
   });
 }

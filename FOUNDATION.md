@@ -26,8 +26,11 @@ each.
 
 ## Conscious deltas from agentproofarch
 
-- Self-host stack dropped (Dockerfile, compose.prod, Caddyfile, ops/) — deploy
-  target is Vercel + Neon + Blob only.
+- Kubernetes overlays and a Node image replace the upstream self-host stack;
+  the Vercel + Neon + Blob deployment remains as a rollback target. On
+  `backoffice-1`, Traefik uses `externalTrafficPolicy: Cluster`, so auth and
+  invitation rate limits share one node-IP bucket (accepted for 2 users unless
+  Traefik is switched to `Local`).
 - Branch rulesets armed 2026-08-15: `protect-main-history` (no deletion, no
   force-push, no bypass) and `require-gates` (PR with one approving owner
   review + required checks `check`/`smoke`/`e2e`/`ai-review`, merge commits
