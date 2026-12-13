@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { createDb } from '#adapters/db/client.js';
+import { createStandaloneDb } from '#adapters/db/client.js';
 import { createDocumentRepository } from '#adapters/db/documents-repository.js';
 import { createDocumentCommentRepository } from '#adapters/db/document-comments-repository.js';
 import { createDocumentLinkRepository } from '#adapters/db/document-links-repository.js';
@@ -85,6 +85,7 @@ import type {
 import type { Env } from './env.js';
 
 export interface AppDeps {
+  close?: () => Promise<void>;
   auth: Auth;
   authPort: AuthPort;
   apiTokens: ApiTokenRepository;
@@ -212,7 +213,7 @@ export const selectPdfSealCredentials = (env: Env): PdfSealCredentials | null =>
 };
 
 export const createDeps = (env: Env): AppDeps => {
-  const db = createDb(env.DB_DRIVER, env.DATABASE_URL);
+  const { db, close } = createStandaloneDb(env.DB_DRIVER, env.DATABASE_URL);
   const tenantDomains = createTenantDomainRepository(db);
   const email = selectEmailPort(env);
   const emailConfigured = selectEmailConfigured(env);
@@ -280,6 +281,7 @@ export const createDeps = (env: Env): AppDeps => {
   });
 
   return {
+    close,
     auth,
     authPort: createAuthPort(auth),
     invitationAuth: createInvitationAuthPort(invitationProvisioningAuth),

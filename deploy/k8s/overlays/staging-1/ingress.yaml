@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: docu-signer
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [docu-signer.51-91-58-195.sslip.io]
+      secretName: docu-signer-sslip-io-tls
+  rules:
+    - host: docu-signer.51-91-58-195.sslip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: docu-signer
+                port:
+                  name: http

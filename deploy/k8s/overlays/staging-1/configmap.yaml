@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docu-signer-config
+data:
+  PORT: "47100"
+  WEB_DIST_DIR: dist/web
+  DB_DRIVER: node-postgres
+  STORAGE_DRIVER: s3
+  APP_BASE_DOMAIN: docu-signer.51-91-58-195.sslip.io
+  APP_BASE_URL: https://docu-signer.51-91-58-195.sslip.io
+  SECURE_COOKIES: "true"
+  AUTH_RATE_LIMIT: "on"
+  AUTH_DISABLE_SIGNUP: "true"
+  RUN_MIGRATIONS: "true"
