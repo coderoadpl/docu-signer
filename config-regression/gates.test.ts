@@ -90,6 +90,8 @@ const fixtures = {
 const dcFixtures = [
   // react in core/domain fires the framework ban.
   { rel: join(dcDir, 'react-probe.ts'), content: "import 'react';\n" },
+  { rel: join(dcDir, 's3-probe.ts'), content: "import '@aws-sdk/client-s3';\n" },
+  { rel: join(dcDir, 'ses-probe.ts'), content: "import '@aws-sdk/client-sesv2';\n" },
   // A non-zod external in core/domain fires the allow-list rule (and NOT the
   // framework deny-list, which does not list @tanstack/query-core).
   { rel: join(dcDir, 'query-core-probe.ts'), content: "import '@tanstack/query-core';\n" },
@@ -236,6 +238,11 @@ describe('dependency-cruiser gate still rejects violations', () => {
     expect(depcruiseRules.has('web-layouts-are-structure-only')).toBe(true);
   });
 
+  it('behavioral: S3 and SES SDKs imported into core fire their vendor rules', () => {
+    expect(depcruiseRules.has('s3-sdk-only-in-adapters-storage')).toBe(true);
+    expect(depcruiseRules.has('smtp-sdk-only-in-adapters-email')).toBe(true);
+  });
+
   it('structural: every guarded rule is present with severity error', () => {
     const depConfig: { forbidden: Array<{ name: string; severity: string }> } = require(
       join(demoRoot, '.dependency-cruiser.cjs'),
@@ -253,6 +260,9 @@ describe('dependency-cruiser gate still rejects violations', () => {
       'web-layouts-are-structure-only',
       'island-core-is-framework-agnostic',
       'vercel-and-neon-only-in-adapters',
+      'smtp-sdk-only-in-adapters-email',
+      's3-sdk-only-in-adapters-storage',
+      'aws-sdk-only-in-adapters',
     ]) {
       expect(byName.get(name)).toBe('error');
     }

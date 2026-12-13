@@ -34,6 +34,8 @@ import { createSesEmailPort } from '#adapters/email/ses.js';
 import { createSmtpEmailPort } from '#adapters/email/smtp.js';
 import { createNoopEmailPort } from '#adapters/email/noop.js';
 import { createLocalFsStorage } from '#adapters/storage/local-fs.js';
+import { createS3Storage } from '#adapters/storage/s3.js';
+import { readS3StorageSettings } from '#core/server/config.js';
 import { createVercelBlobStorage } from '#adapters/storage/vercel-blob.js';
 import { createUserPreferenceRepository } from '#adapters/db/user-preferences-repository.js';
 import { createTenantSettingsRepository } from '#adapters/db/tenant-settings-repository.js';
@@ -188,6 +190,7 @@ export const selectStoragePort = (env: Env): StoragePort => {
     }
     return createVercelBlobStorage(env.BLOB_READ_WRITE_TOKEN);
   }
+  if (env.STORAGE_DRIVER === 's3') return createS3Storage(readS3StorageSettings(env));
   return createLocalFsStorage(env.STORAGE_LOCAL_PATH);
 };
 

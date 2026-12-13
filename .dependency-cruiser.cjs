@@ -75,7 +75,19 @@ module.exports = {
       comment:
         'Every email-vendor SDK (the nodemailer SMTP client and the Amazon SES v2 SDK) lives only behind the EmailPort in adapters/email — no vendor name leaks into core, apps or other adapters.',
       from: { pathNot: '^adapters/email' },
-      to: { path: 'node_modules/(nodemailer|@aws-sdk)(/|$)' },
+      to: { path: 'node_modules/(nodemailer|@aws-sdk/client-sesv2)(/|$)' },
+    },
+    {
+      name: 's3-sdk-only-in-adapters-storage',
+      severity: 'error',
+      from: { pathNot: '^adapters/storage(/|$)' },
+      to: { path: 'node_modules/@aws-sdk/client-s3(/|$)' },
+    },
+    {
+      name: 'aws-sdk-only-in-adapters',
+      severity: 'error',
+      from: { pathNot: '^adapters/(email|storage)(/|$)' },
+      to: { path: 'node_modules/@aws-sdk(/|$)' },
     },
     {
       name: 'core-domain-only-zod',

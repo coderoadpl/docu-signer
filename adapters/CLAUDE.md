@@ -33,8 +33,9 @@ is the only place framework and vendor SDKs live.
   read-only `document verify-seal` command constructs the PDF verification
   adapter; and
   `adapters/db/migrate.ts`, `adapters/db/seed.ts`,
-  `adapters/db/seed-deploy.ts`, and `scripts/backup.ts` are sanctioned
-  standalone composition points outside the server root. Backup runs from the
+  `adapters/db/seed-deploy.ts`, `scripts/backup.ts`, and
+  `scripts/migrate-blobs-to-s3.ts` are sanctioned standalone composition points
+  outside the server root. Backup runs from the
   private `docu-signer--backup` repo's cron without the server. Seed needs the
   real auth and database adapters to hash
   credentials and persist bootstrap data, just as migrate needs the real database

@@ -84,13 +84,15 @@ Dependency rules (enforced):
   CLI's `cliCtx`; the CLI's read-only `document verify-seal` command constructs
   the PDF seal verification adapter; the standalone DB/ops entrypoints
   `adapters/db/migrate.ts`, `adapters/db/seed.ts`,
-  `adapters/db/seed-deploy.ts`, and `scripts/backup.ts` are also sanctioned
-  composition points outside the server root. Backup runs from the private
+  `adapters/db/seed-deploy.ts`, `scripts/backup.ts`, and
+  `scripts/migrate-blobs-to-s3.ts` are also sanctioned composition points
+  outside the server root. Backup runs from the private
   `docu-signer--backup` repo's cron without the server. Seed needs the real
   auth and database adapters to hash credentials
   and persist bootstrap data, just as migrate needs the real database adapter.
 - `@vercel/*` and `@neondatabase/*` are importable only inside `adapters/`
-  (and the platform entry `api/index.ts`).
+  (and the platform entry `api/index.ts`). The S3 SDK is allowed only in
+  `adapters/storage` (`s3-sdk-only-in-adapters-storage`).
 - No `any`, no `as` (except `as const`), zod-parse at every boundary.
 
 Dependency-free is not the goal; replaceability is. Core bans *infrastructure*
@@ -1172,10 +1174,10 @@ exists.
 
 Podpisy builds both binary storage for document files and transactional auth
 mail. Both ports live in `core/server`, are
-instantiated only in the composition root, and are called only from use-cases —
-never from routes, never from adapters. Ports return plain `Promise`; the
-use-case wraps the result in `Result<T, AppError>`, matching the existing
-repository ports.
+wired for the application in the composition root. Document routes call
+use-cases instead of storage adapters directly. Storage operations return
+`Promise<Result<T, AppError>>`; the standalone backup and migration scripts
+also use the storage ports without booting the application.
 
 **StoragePort** — binary object persistence.
 
@@ -1188,8 +1190,15 @@ repository ports.
   repository miss deletes that target and returns `not_found`; a thrown
   infrastructure failure still rejects for composition-edge normalization and is
   not transactionally compensated.
-- `STORAGE_DRIVER` selects filesystem storage locally or Vercel Blob on Vercel;
-  an in-memory adapter supports unit tests. Vendor imports remain in adapters.
+- `STORAGE_DRIVER` selects `local-fs` (the default), `vercel-blob` or `s3`.
+  The S3 adapter requires a bucket, region and explicit credentials. A custom
+  endpoint and path-style addressing are optional for the application.
+  S3 uploads go through `POST /api/documents/:id/files/upload` on self-hosted
+  Node (up to 25 MiB); S3 needs no browser CORS or CSP exception. Vercel Blob
+  retains its existing direct-upload path.
+- `BackupStoragePort` lists paginated object inventories and exposes byte
+  streams for Vercel Blob and S3. Both drivers expose the same logical keys;
+  the [backup runbook](backup.md) describes how to copy and verify them.
 
 **EmailPort** — transactional mail. **BUILT** (US-026, A1 sub-package 4; see
 [ADR-0007](decisions/0007-email-port-and-magic-link-transport.md) for the shape
@@ -1225,8 +1234,11 @@ decision).
   SMTP configuration is either absent (the warned no-op/copy-link mode) or a
   complete host/port/from block; SMTP auth stays optional for open local relays.
   Every email-vendor SDK (nodemailer and
-  `@aws-sdk/*`) is contained to `adapters/email` by depcruise
-  (`smtp-sdk-only-in-adapters-email`). The originally-sketched Resend/`console`
+  `@aws-sdk/client-sesv2`) is contained to `adapters/email` by depcruise
+  (`smtp-sdk-only-in-adapters-email`), `@aws-sdk/client-s3` is contained to
+  `adapters/storage` (`s3-sdk-only-in-adapters-storage`), and any other
+  `@aws-sdk/*` package is restricted to `adapters/email` and `adapters/storage`
+  (`aws-sdk-only-in-adapters`). The originally-sketched Resend/`console`
   split was superseded by SMTP-as-universal-default
   ([ADR-0007](decisions/0007-email-port-and-magic-link-transport.md)).
 - **Triggers** (already fired): US-026 magic link and account password reset.
