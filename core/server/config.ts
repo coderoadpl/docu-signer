@@ -38,6 +38,42 @@ const dbDriverField = dbDriverSchema.default(
   process.env.VERCEL ? 'neon-http' : 'node-postgres',
 );
 
+const s3CredentialSchema = z.object({
+  S3_BUCKET: z.string().trim().min(1),
+  S3_REGION: z.string().trim().min(1),
+  S3_ACCESS_KEY_ID: z.string().min(1),
+  S3_SECRET_ACCESS_KEY: z.string().min(1),
+});
+const s3Endpoint = z.url({ protocol: /^https?$/ });
+const s3PathStyle = z.enum(['true', 'false']).transform((value) => value === 'true');
+
+export const s3StorageEnvSchema = s3CredentialSchema.extend({
+  S3_ENDPOINT: s3Endpoint.optional(),
+  S3_FORCE_PATH_STYLE: s3PathStyle.prefault('false'),
+});
+const optionalS3Env = s3StorageEnvSchema.partial();
+type S3Env = z.output<typeof optionalS3Env>;
+
+export const validateS3Credentials = (data: S3Env, ctx: z.RefinementCtx): void => {
+  for (const key of s3CredentialSchema.keyof().options) {
+    if (data[key] === undefined) {
+      ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required for S3 storage` });
+    }
+  }
+};
+
+export const readS3StorageSettings = (data: S3Env) => {
+  const { S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = s3CredentialSchema.parse(data);
+  return {
+    bucket: S3_BUCKET,
+    region: S3_REGION,
+    accessKeyId: S3_ACCESS_KEY_ID,
+    secretAccessKey: S3_SECRET_ACCESS_KEY,
+    ...(data.S3_ENDPOINT === undefined ? {} : { endpoint: data.S3_ENDPOINT }),
+    ...(data.S3_FORCE_PATH_STYLE === undefined ? {} : { forcePathStyle: data.S3_FORCE_PATH_STYLE }),
+  };
+};
+
 /** Runtime server env — the full set the Hono process boots on. */
 export const serverEnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(DEFAULT_DEV_PORT),
@@ -76,7 +112,9 @@ export const serverEnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((value) => value === 'true'),
-  STORAGE_DRIVER: z.enum(['local-fs', 'vercel-blob']).default('local-fs'),
+  STORAGE_DRIVER: z.enum(['local-fs', 'vercel-blob', 's3']).default('local-fs'),
+  ...optionalS3Env.shape,
+  S3_FORCE_PATH_STYLE: s3StorageEnvSchema.shape.S3_FORCE_PATH_STYLE,
   STORAGE_LOCAL_PATH: z.string().default('/tmp/podpisy-storage'),
   BLOB_READ_WRITE_TOKEN: z.string().min(1).optional(),
   SEAL_CERT_PEM: z.string().min(1).optional(),
@@ -104,7 +142,7 @@ export const serverEnvSchema = z.object({
   SMTP_PASS: z.string().optional(),
   // Amazon SES direct (EMAIL_TRANSPORT=ses) — standard AWS credential env names,
   // read only by the SES email adapter's composition. Required only when `ses`
-  // is selected; the AWS SDK vendor is contained to adapters/email by depcruise.
+  // is selected; the SES SDK is contained to adapters/email by depcruise.
   AWS_REGION: z.string().optional(),
   AWS_ACCESS_KEY_ID: z.string().optional(),
   AWS_SECRET_ACCESS_KEY: z.string().optional(),
@@ -163,12 +201,36 @@ export const seedEnvSchema = z
   });
 
 export const backupEnvSchema = z.object({
-  NEON_DATABASE_URL_UNPOOLED: z.url(),
-  BLOB_READ_WRITE_TOKEN: z.string().min(1),
+  BACKUP_DATABASE_URL: z.url().optional(),
+  NEON_DATABASE_URL_UNPOOLED: z.url().optional(),
+  BACKUP_STORAGE_DRIVER: z.enum(['vercel-blob', 's3']).default('vercel-blob'),
+  BLOB_READ_WRITE_TOKEN: serverEnvSchema.shape.BLOB_READ_WRITE_TOKEN,
+  ...optionalS3Env.shape,
+  S3_FORCE_PATH_STYLE: s3PathStyle.optional(),
   GOOGLE_SERVICE_ACCOUNT_JSON: z.string().min(1),
   GOOGLE_DRIVE_FOLDER_ID: z.string().regex(/^[A-Za-z0-9_-]+$/),
   BACKUP_BLOB_MONTHLY_DOWNLOAD_LIMIT_BYTES: positiveBytes(DEFAULT_BACKUP_BLOB_MONTHLY_CEILING),
   BACKUP_DATABASE_DAILY_MAX_BYTES: positiveBytes(DEFAULT_BACKUP_DATABASE_DAILY_MAX),
+}).superRefine((data, ctx) => {
+  if ((data.BACKUP_DATABASE_URL ?? data.NEON_DATABASE_URL_UNPOOLED) === undefined) {
+    ctx.addIssue({
+      code: 'custom', path: ['BACKUP_DATABASE_URL'],
+      message: 'Set BACKUP_DATABASE_URL or NEON_DATABASE_URL_UNPOOLED',
+    });
+  }
+  if (data.BACKUP_STORAGE_DRIVER === 's3') {
+    validateS3Credentials(data, ctx);
+    for (const key of ['S3_ENDPOINT', 'S3_FORCE_PATH_STYLE'] as const) {
+      if (data[key] === undefined) {
+        ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required for S3 backups` });
+      }
+    }
+  } else if (data.BLOB_READ_WRITE_TOKEN === undefined) {
+    ctx.addIssue({
+      code: 'custom', path: ['BLOB_READ_WRITE_TOKEN'],
+      message: 'BLOB_READ_WRITE_TOKEN is required for vercel-blob backups',
+    });
+  }
 });
 
 /**

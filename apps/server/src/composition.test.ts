@@ -133,6 +133,18 @@ describe('selectStoragePort', () => {
     expect(typeof storage.createUploadUrl).toBe('function');
   });
 
+  it('wires S3 without issuing a direct upload URL', async () => {
+    const storage = selectStoragePort(env({
+      STORAGE_DRIVER: 's3', S3_BUCKET: 'private-test', S3_REGION: 'us-east-1',
+      S3_ACCESS_KEY_ID: 'test-key', S3_SECRET_ACCESS_KEY: 'test-secret',
+    }));
+    expect(await storage.createUploadUrl('key', 'application/pdf')).toEqual({ ok: true, value: null });
+  });
+
+  it('fails fast when S3 storage is not configured', () => {
+    expect(() => selectStoragePort(env({ STORAGE_DRIVER: 's3' }))).toThrow(/S3_BUCKET/);
+  });
+
   it('fails fast when Vercel Blob storage has no token', () => {
     expect(() => selectStoragePort(env({ STORAGE_DRIVER: 'vercel-blob' }))).toThrow(
       /BLOB_READ_WRITE_TOKEN/,
