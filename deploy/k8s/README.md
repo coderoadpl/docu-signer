@@ -1,17 +1,18 @@
 # Kontener i manifesty docu-signer
 
 Workflow `release-image` publikuje obraz `linux/amd64` do GHCR i podaje pełne
-`ghcr.io/coderoadpl/docu-signer@sha256:…` w podsumowaniu. Przed zastosowaniem
-manifestów ustaw ten digest w `images` wybranego overlayu Kustomize, wskazując
-jako `name` wartość `ghcr.io/coderoadpl/docu-signer`. Tag `unreleased` w bazie to
-celowo niedziałająca wartość: sam render nie może uruchomić przypadkowego wydania.
+`ghcr.io/coderoadpl/docu-signer@sha256:…` w podsumowaniu. Tag `unreleased` w
+bazie to celowo niedziałająca wartość: sam render bazy nie może uruchomić
+przypadkowego wydania. Overlay `backoffice-1` przypina aktualny zweryfikowany
+digest w `overlays/backoffice-1/kustomization.yaml`; przed zastosowaniem
+`test-1` lub `staging-1` ustaw wybrany digest w sekcji `images` tego overlayu.
 Jeśli pakiet jest prywatny, klaster potrzebuje własnego `imagePullSecret`.
 
 | Overlay | Dostęp | Dane |
 | --- | --- | --- |
 | `test-1` | Port-forward usługi `docu-signer`: `9471:80`; aplikacja pod `http://localhost:9471` | Osobna baza testowa na `postgres.postgres.svc.cluster.local:5432` oraz jednorazowy bucket `docu-signer-rehearsal` w SeaweedFS. Zastąpienie poda S3 usuwa obiekty testowe. |
 | `staging-1` | HTTPS przez Traefik i issuer `letsencrypt`; namespace `docu-signer` zakłada administrator klastra | Osobna baza i bucket S3, bez danych ani poświadczeń produkcyjnych. |
-| `backoffice-1` | HTTPS przez Traefik, issuer `letsencrypt-prod`, HSTS | Neon i bucket `docu-signer--files`; osobny backup bazy w Restic. |
+| `backoffice-1` | HTTPS przez Traefik, issuer `letsencrypt-prod`, HSTS | Neon i bucket `docu-signer--files`; nocny backup bazy i obiektów S3 w Restic. |
 
 Każdy overlay wymaga sekretu `docu-signer-env` z `DATABASE_URL`,
 `BETTER_AUTH_SECRET`, `S3_ACCESS_KEY_ID` i `S3_SECRET_ACCESS_KEY`. Dla parytetu
@@ -33,17 +34,22 @@ migracje schematu nie wykonują operacji seed.
 
 Kontener domyślnie wykonuje migracje przed uruchomieniem serwera
 (`RUN_MIGRATIONS=false` wyłącza ten krok). Sonda startowa sprawdza Postgresa;
-sondy cykliczne nie odpytują bazy. Domyślny `NetworkPolicy` wpuszcza ruch z
-Traefika i wypuszcza DNS oraz zewnętrzne porty `443`, `465`, `587` i `5432` z
-wykluczeniem CIDR klastra (`10.42.0.0/16`, `10.43.0.0/16`). Na `backoffice-1`
-usługa Traefika działa z `externalTrafficPolicy: Cluster`, więc limitowanie
-prób logowania i zaproszeń dzieli jedną pulę na węzeł (zaakceptowane przy 2
+sondy cykliczne nie odpytują bazy. Bazowy `Deployment` rezerwuje `128Mi` RAM
+(zmierzony spoczynek na `test-1`: `107–118 MiB`) z limitem `640Mi` (pieczęć
+PAdES pliku 19,66 MB + eksport ZIP osiągnęły `445,1 MiB` szczytu cgroup i
+wywołały OOM przy `384Mi`). Domyślny `NetworkPolicy` wpuszcza ruch z Traefika i
+wypuszcza DNS oraz zewnętrzne porty `443`, `465`, `587` i `5432` z wykluczeniem
+CIDR klastra (`10.42.0.0/16`, `10.43.0.0/16`). Na `backoffice-1` usługa
+Traefika działa z `externalTrafficPolicy: Cluster`, więc limitowanie prób
+logowania i zaproszeń dzieli jedną pulę na węzeł (zaakceptowane przy 2
 użytkownikach).
 
 Backup `backoffice-1` wymaga zainicjalizowanego repozytorium Restic i sekretu
 `docu-signer-backup-env` z `BACKUP_DATABASE_URL` (bezpośredni adres Postgresa,
-nie pooler), `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID` i `AWS_SECRET_ACCESS_KEY`
-(kontener `restic` pobiera tylko klucze Restic/AWS, bez URL bazy). Przed
-przejęciem roli głównej kopii trzeba podpiąć watchdog CronJoba (alert przy
-błędzie) oraz zweryfikować osobne odtwarzanie bazy i obiektów S3 — ten CronJob
-zapisuje bazę z plikiem SHA-256 i nie kopiuje samych obiektów S3.
+nie pooler), `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID` i `AWS_SECRET_ACCESS_KEY`.
+Każdy kontener dostaje tylko potrzebne klucze (`dump-db`: URL bazy, `dump-s3`:
+klucze AWS z odczytem `docu-signer--files`, `restic`: hasło Restic i klucze AWS
+z zapisem `backoffice-1--backup/docu-signer/*`). Każda nocna migawka Restic
+obejmuje bazę (`database.sql` + `database.sql.sha256`) oraz obiekty S3
+(`blobs/**` + `blobs.sha256`). Przed przejęciem roli jedynej kopii trzeba
+jeszcze podpiąć zewnętrzny watchdog świeżości CronJoba (alert przy błędzie).

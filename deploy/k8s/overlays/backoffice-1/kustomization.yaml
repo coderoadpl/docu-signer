@@ -1,6 +1,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: docu-signer
+images:
+  - name: ghcr.io/coderoadpl/docu-signer
+    digest: sha256:c1dfb7252c4682d9bc55de53553ca38e2b4484a0d8a043e84a82b63296d4881f
 resources:
   - ../../base
   - namespace.yaml
