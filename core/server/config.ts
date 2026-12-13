@@ -38,6 +38,9 @@ const dbDriverField = dbDriverSchema.default(
   process.env.VERCEL ? 'neon-http' : 'node-postgres',
 );
 
+const emptyToUndefined = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === '' ? undefined : value), schema);
+
 const s3CredentialSchema = z.object({
   S3_BUCKET: z.string().trim().min(1),
   S3_REGION: z.string().trim().min(1),
@@ -46,12 +49,21 @@ const s3CredentialSchema = z.object({
 });
 const s3Endpoint = z.url({ protocol: /^https?$/ });
 const s3PathStyle = z.enum(['true', 'false']).transform((value) => value === 'true');
+const optionalS3Endpoint = emptyToUndefined(s3Endpoint.optional());
+const s3ForcePathStyleField = emptyToUndefined(s3PathStyle.prefault('false'));
 
 export const s3StorageEnvSchema = s3CredentialSchema.extend({
-  S3_ENDPOINT: s3Endpoint.optional(),
-  S3_FORCE_PATH_STYLE: s3PathStyle.prefault('false'),
+  S3_ENDPOINT: optionalS3Endpoint,
+  S3_FORCE_PATH_STYLE: s3ForcePathStyleField,
 });
-const optionalS3Env = s3StorageEnvSchema.partial();
+const optionalS3Env = z.object({
+  S3_BUCKET: emptyToUndefined(s3CredentialSchema.shape.S3_BUCKET.optional()),
+  S3_REGION: emptyToUndefined(s3CredentialSchema.shape.S3_REGION.optional()),
+  S3_ACCESS_KEY_ID: emptyToUndefined(s3CredentialSchema.shape.S3_ACCESS_KEY_ID.optional()),
+  S3_SECRET_ACCESS_KEY: emptyToUndefined(s3CredentialSchema.shape.S3_SECRET_ACCESS_KEY.optional()),
+  S3_ENDPOINT: optionalS3Endpoint,
+  S3_FORCE_PATH_STYLE: s3ForcePathStyleField,
+});
 type S3Env = z.output<typeof optionalS3Env>;
 
 export const validateS3Credentials = (data: S3Env, ctx: z.RefinementCtx): void => {
@@ -114,9 +126,8 @@ export const serverEnvSchema = z.object({
     .transform((value) => value === 'true'),
   STORAGE_DRIVER: z.enum(['local-fs', 'vercel-blob', 's3']).default('local-fs'),
   ...optionalS3Env.shape,
-  S3_FORCE_PATH_STYLE: s3StorageEnvSchema.shape.S3_FORCE_PATH_STYLE,
   STORAGE_LOCAL_PATH: z.string().default('/tmp/podpisy-storage'),
-  BLOB_READ_WRITE_TOKEN: z.string().min(1).optional(),
+  BLOB_READ_WRITE_TOKEN: emptyToUndefined(z.string().min(1).optional()),
   SEAL_CERT_PEM: z.string().min(1).optional(),
   SEAL_KEY_PEM: z.string().min(1).optional(),
   SEAL_P12_BASE64: z.string().min(1).optional(),
@@ -201,12 +212,11 @@ export const seedEnvSchema = z
   });
 
 export const backupEnvSchema = z.object({
-  BACKUP_DATABASE_URL: z.url().optional(),
-  NEON_DATABASE_URL_UNPOOLED: z.url().optional(),
-  BACKUP_STORAGE_DRIVER: z.enum(['vercel-blob', 's3']).default('vercel-blob'),
+  BACKUP_DATABASE_URL: emptyToUndefined(z.url().optional()),
+  NEON_DATABASE_URL_UNPOOLED: emptyToUndefined(z.url().optional()),
+  BACKUP_STORAGE_DRIVER: emptyToUndefined(z.enum(['vercel-blob', 's3']).default('vercel-blob')),
   BLOB_READ_WRITE_TOKEN: serverEnvSchema.shape.BLOB_READ_WRITE_TOKEN,
   ...optionalS3Env.shape,
-  S3_FORCE_PATH_STYLE: s3PathStyle.optional(),
   GOOGLE_SERVICE_ACCOUNT_JSON: z.string().min(1),
   GOOGLE_DRIVE_FOLDER_ID: z.string().regex(/^[A-Za-z0-9_-]+$/),
   BACKUP_BLOB_MONTHLY_DOWNLOAD_LIMIT_BYTES: positiveBytes(DEFAULT_BACKUP_BLOB_MONTHLY_CEILING),
@@ -220,11 +230,6 @@ export const backupEnvSchema = z.object({
   }
   if (data.BACKUP_STORAGE_DRIVER === 's3') {
     validateS3Credentials(data, ctx);
-    for (const key of ['S3_ENDPOINT', 'S3_FORCE_PATH_STYLE'] as const) {
-      if (data[key] === undefined) {
-        ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required for S3 backups` });
-      }
-    }
   } else if (data.BLOB_READ_WRITE_TOKEN === undefined) {
     ctx.addIssue({
       code: 'custom', path: ['BLOB_READ_WRITE_TOKEN'],

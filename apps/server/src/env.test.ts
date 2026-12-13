@@ -118,6 +118,21 @@ describe('S3 runtime configuration', () => {
     expect(parseEnv({ ...localDev(), ...s3, S3_ENDPOINT: 's3://bucket' }).success).toBe(false);
     expect(parseEnv({ ...localDev(), ...s3, S3_FORCE_PATH_STYLE: 'yes' }).success).toBe(false);
   });
+
+  it('treats empty optional S3 and Blob env strings as unset', () => {
+    expect(
+      parseEnv({
+        ...localDev(),
+        STORAGE_DRIVER: 'local-fs',
+        S3_ENDPOINT: '',
+        S3_FORCE_PATH_STYLE: '',
+        BLOB_READ_WRITE_TOKEN: '',
+      }),
+    ).toMatchObject({ success: true, data: { S3_ENDPOINT: undefined, S3_FORCE_PATH_STYLE: false } });
+    expect(
+      parseEnv({ ...localDev(), ...s3, S3_ENDPOINT: '', S3_FORCE_PATH_STYLE: '' }),
+    ).toMatchObject({ success: true, data: { S3_ENDPOINT: undefined, S3_FORCE_PATH_STYLE: false } });
+  });
 });
 
 describe('production env hardening (B2)', () => {

@@ -84,6 +84,12 @@ module.exports = {
       to: { path: 'node_modules/@aws-sdk/client-s3(/|$)' },
     },
     {
+      name: 'aws-sdk-only-in-adapters',
+      severity: 'error',
+      from: { pathNot: '^adapters/(email|storage)(/|$)' },
+      to: { path: 'node_modules/@aws-sdk(/|$)' },
+    },
+    {
       name: 'core-domain-only-zod',
       severity: 'error',
       comment:

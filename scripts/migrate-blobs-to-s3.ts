@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { z } from 'zod';
@@ -8,12 +9,12 @@ import { z } from 'zod';
 import { createS3BackupStorage, createS3Storage } from '#adapters/storage/s3.js';
 import { createVercelBlobBackupStorage, createVercelBlobStorage } from '#adapters/storage/vercel-blob.js';
 import { ok, type AppError, type Result } from '#core/domain/index.js';
-import { readS3StorageSettings, s3StorageEnvSchema, serverEnvSchema } from '#core/server/config.js';
+import { readS3StorageSettings, s3StorageEnvSchema } from '#core/server/config.js';
 import type { BackupBlobPage, BackupStoragePort, StoragePort } from '#core/server/index.js';
 
 import { manifestItemSchema, safeBlobPath } from './backup-logic.js';
 
-const blobEnvSchema = z.object({ BLOB_READ_WRITE_TOKEN: serverEnvSchema.shape.BLOB_READ_WRITE_TOKEN.unwrap() });
+const blobEnvSchema = z.object({ BLOB_READ_WRITE_TOKEN: z.string().min(1) });
 
 const unwrap = <T>(result: Result<T, AppError>): T => {
   if (!result.ok) throw new Error(result.error.message);
@@ -107,8 +108,8 @@ const copyObjects = async (
   source: AsyncIterable<MigrationObject> | Iterable<MigrationObject>,
   target: MigrationTarget,
   { dryRun, verifyExisting }: CopyOptions,
+  stats = { scanned: 0, skipped: 0, planned: 0, plannedBytes: 0, copied: 0 },
 ) => {
-  const stats = { scanned: 0, skipped: 0, planned: 0, plannedBytes: 0, copied: 0 };
   const seenPaths = new Set<string>();
   for await (const { pathname, sizeBytes, read } of source) {
     if (seenPaths.has(pathname)) throw new Error(`Duplicate source pathname: ${JSON.stringify(pathname)}`);
@@ -156,16 +157,20 @@ const parseMigrationOptions = (args: readonly string[]) => {
   return { direction, backupDir, dryRun: values['dry-run'], verifyExisting: values['verify-existing'] };
 };
 
-export const runMigration = async (args: readonly string[], env: NodeJS.ProcessEnv) => {
+export const runMigration = async (
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  stats = { scanned: 0, skipped: 0, planned: 0, plannedBytes: 0, copied: 0 },
+) => {
   const options = parseMigrationOptions(args);
   const config = readS3StorageSettings(s3StorageEnvSchema.parse(env));
   if (options.backupDir !== undefined) {
-    return copyObjects(await archivedObjects(options.backupDir), createS3Storage(config), options);
+    return copyObjects(await archivedObjects(options.backupDir), createS3Storage(config), options, stats);
   }
   const { BLOB_READ_WRITE_TOKEN: token } = blobEnvSchema.parse(env);
   const blobBackup = createVercelBlobBackupStorage(token);
   if (options.direction === 'blob-to-s3') {
-    return copyObjects(listedObjects(blobBackup), createS3Storage(config), options);
+    return copyObjects(listedObjects(blobBackup), createS3Storage(config), options, stats);
   }
   const blobTarget = createVercelBlobStorage(token);
   const uncachedTarget: MigrationTarget = {
@@ -176,14 +181,16 @@ export const runMigration = async (args: readonly string[], env: NodeJS.ProcessE
       return ok(object === null ? null : await readBytes(object.stream));
     },
   };
-  return copyObjects(listedObjects(createS3BackupStorage(config)), uncachedTarget, options);
+  return copyObjects(listedObjects(createS3BackupStorage(config)), uncachedTarget, options, stats);
 };
 
-if (import.meta.main) {
-  runMigration(process.argv.slice(2), process.env).then((stats) => {
+const entry = process.argv[1];
+if (entry && import.meta.url === pathToFileURL(resolve(entry)).href) {
+  const progress = { scanned: 0, skipped: 0, planned: 0, plannedBytes: 0, copied: 0 };
+  void runMigration(process.argv.slice(2), process.env, progress).then((stats) => {
     process.stdout.write(`${JSON.stringify(stats)}\n`);
   }).catch((cause: unknown) => {
-    process.stderr.write(`Storage migration failed: ${String(cause)}\n`);
+    process.stderr.write(`Storage migration failed after ${JSON.stringify(progress)}: ${String(cause)}\n`);
     process.exitCode = 1;
   });
 }

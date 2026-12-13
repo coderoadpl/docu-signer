@@ -1235,7 +1235,10 @@ decision).
   complete host/port/from block; SMTP auth stays optional for open local relays.
   Every email-vendor SDK (nodemailer and
   `@aws-sdk/client-sesv2`) is contained to `adapters/email` by depcruise
-  (`smtp-sdk-only-in-adapters-email`). The originally-sketched Resend/`console`
+  (`smtp-sdk-only-in-adapters-email`), `@aws-sdk/client-s3` is contained to
+  `adapters/storage` (`s3-sdk-only-in-adapters-storage`), and any other
+  `@aws-sdk/*` package is restricted to `adapters/email` and `adapters/storage`
+  (`aws-sdk-only-in-adapters`). The originally-sketched Resend/`console`
   split was superseded by SMTP-as-universal-default
   ([ADR-0007](decisions/0007-email-port-and-magic-link-transport.md)).
 - **Triggers** (already fired): US-026 magic link and account password reset.

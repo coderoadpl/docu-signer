@@ -262,6 +262,7 @@ describe('dependency-cruiser gate still rejects violations', () => {
       'vercel-and-neon-only-in-adapters',
       'smtp-sdk-only-in-adapters-email',
       's3-sdk-only-in-adapters-storage',
+      'aws-sdk-only-in-adapters',
     ]) {
       expect(byName.get(name)).toBe('error');
     }

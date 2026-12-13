@@ -18,7 +18,6 @@ export interface S3StorageConfig {
   secretAccessKey: string;
   endpoint?: string;
   forcePathStyle?: boolean;
-  prefix?: string;
 }
 
 const sizeSchema = z.number().int().nonnegative();
@@ -42,6 +41,7 @@ const isMissingObject = (cause: unknown): boolean => {
   const parsed = missingObjectSchema.safeParse(cause);
   if (!parsed.success) return false;
   const { name, $metadata } = parsed.data;
+  if (name === 'NoSuchBucket') return false;
   return name === 'NotFound' || name === 'NoSuchKey' || $metadata?.httpStatusCode === 404;
 };
 
@@ -62,14 +62,14 @@ const nullIfMissing = async <T>(operation: () => Promise<T>): Promise<T | null> 
   }
 };
 
-const createS3Bucket = ({ bucket, region, accessKeyId, secretAccessKey, endpoint, forcePathStyle, prefix = '' }: S3StorageConfig) => {
+const createS3Bucket = ({ bucket, region, accessKeyId, secretAccessKey, endpoint, forcePathStyle }: S3StorageConfig) => {
   const client = new S3Client({
     region,
     credentials: { accessKeyId, secretAccessKey },
     ...(endpoint === undefined ? {} : { endpoint }),
     ...(forcePathStyle === undefined ? {} : { forcePathStyle }),
   });
-  const object = (key: string) => ({ Bucket: bucket, Key: prefix + key });
+  const object = (key: string) => ({ Bucket: bucket, Key: key });
   return {
     put: (key: string, bytes: Uint8Array, contentType: string) =>
       client.send(new PutObjectCommand({ ...object(key), Body: bytes, ContentType: contentType })),
@@ -79,15 +79,8 @@ const createS3Bucket = ({ bucket, region, accessKeyId, secretAccessKey, endpoint
     list: (cursor: string | null) => client.send(new ListObjectsV2Command({
       Bucket: bucket,
       MaxKeys: 1000,
-      ...(prefix === '' ? {} : { Prefix: prefix }),
       ...(cursor === null ? {} : { ContinuationToken: cursor }),
     })),
-    pathname: (key: string) => {
-      if (!key.startsWith(prefix) || key.length === prefix.length) {
-        throw new Error('S3 list response contained an invalid pathname');
-      }
-      return key.slice(prefix.length);
-    },
   };
 };
 
@@ -123,7 +116,7 @@ export const createS3BackupStorage = (config: S3StorageConfig): BackupStoragePor
       }
       return {
         items: page.Contents.map(({ Key, ETag, Size }) => ({
-          pathname: bucket.pathname(Key), etag: ETag, sizeBytes: Size,
+          pathname: Key, etag: ETag, sizeBytes: Size,
         })),
         nextCursor: page.IsTruncated ? (page.NextContinuationToken ?? null) : null,
       };

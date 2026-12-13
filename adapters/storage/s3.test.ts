@@ -33,14 +33,14 @@ describe('S3 StoragePort', () => {
     });
   });
 
-  it('sets custom endpoint and path-style addressing and writes under the configured prefix', async () => {
+  it('sets custom endpoint and path-style addressing when configured', async () => {
     const endpoint = 'https://storage.example.test';
-    const port = createS3Storage({ ...config, endpoint, forcePathStyle: true, prefix: 'podpisy/' });
+    const port = createS3Storage({ ...config, endpoint, forcePathStyle: true });
     send.mockResolvedValue({});
     expect(await port.put(key, bytes, contentType)).toEqual({ ok: true, value: undefined });
     const command = send.mock.calls[0]?.[0];
     expect(command).toBeInstanceOf(PutObjectCommand);
-    expect(command).toMatchObject({ input: { Bucket: config.bucket, Key: `podpisy/${key}`, Body: bytes, ContentType: contentType } });
+    expect(command).toMatchObject({ input: { Bucket: config.bucket, Key: key, Body: bytes, ContentType: contentType } });
     expect(S3Client).toHaveBeenCalledWith(expect.objectContaining({ endpoint, forcePathStyle: true }));
   });
 
@@ -85,6 +85,14 @@ describe('S3 StoragePort', () => {
     expect(await createS3BackupStorage(config).getStream(key)).toEqual({ ok: true, value: null });
   });
 
+  it('treats NoSuchBucket 404 as an internal infrastructure error rather than missing object', async () => {
+    send.mockRejectedValue(Object.assign(new Error('bucket missing'), { name: 'NoSuchBucket', $metadata: { httpStatusCode: 404 } }));
+    const port = createS3Storage(config);
+    expect(await port.get(key)).toMatchObject(internalError);
+    expect(await port.head(key)).toMatchObject(internalError);
+    expect(await createS3BackupStorage(config).getStream(key)).toMatchObject(internalError);
+  });
+
   it('wraps non-404 infrastructure failures as internal errors', async () => {
     const port = createS3Storage(config);
     const backup = createS3BackupStorage(config);
@@ -107,21 +115,21 @@ describe('S3 StoragePort', () => {
 });
 
 describe('S3 BackupStoragePort', () => {
-  it('paginates with continuation tokens, strips quoted ETags and unmasks prefixed keys', async () => {
-    const port = createS3BackupStorage({ ...config, prefix: 'podpisy/' });
-    send.mockResolvedValueOnce({ Contents: [{ Key: `podpisy/${key}`, ETag: '"abc"', Size: 2 }], IsTruncated: true, NextContinuationToken: 'next' });
+  it('paginates with continuation tokens and strips quoted ETags', async () => {
+    const port = createS3BackupStorage(config);
+    send.mockResolvedValueOnce({ Contents: [{ Key: key, ETag: '"abc"', Size: 2 }], IsTruncated: true, NextContinuationToken: 'next' });
     send.mockResolvedValueOnce({});
     expect(await port.listPage(null)).toEqual({ ok: true, value: { items: [{ pathname: key, etag: 'abc', sizeBytes: 2 }], nextCursor: 'next' } });
     expect(await port.listPage('next')).toEqual({ ok: true, value: { items: [], nextCursor: null } });
     expect(send.mock.calls[0]?.[0]).toBeInstanceOf(ListObjectsV2Command);
-    expect(send.mock.calls[0]?.[0]).toMatchObject({ input: { Bucket: config.bucket, MaxKeys: 1000, Prefix: 'podpisy/' } });
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ input: { Bucket: config.bucket, MaxKeys: 1000 } });
     expect(send.mock.calls[0]?.[0]).not.toHaveProperty('input.ContinuationToken');
     expect(send.mock.calls[1]?.[0]).toHaveProperty('input.ContinuationToken', 'next');
   });
 
-  it.each([undefined, '', 'outside/key', 'podpisy/'])('rejects an invalid backup inventory key %s', async (Key) => {
+  it.each([undefined, ''])('rejects an invalid backup inventory key %s', async (Key) => {
     send.mockResolvedValue({ Contents: [{ Key, ETag: 'abc', Size: 2 }] });
-    expect(await createS3BackupStorage({ ...config, prefix: 'podpisy/' }).listPage(null)).toMatchObject(internalError);
+    expect(await createS3BackupStorage(config).listPage(null)).toMatchObject(internalError);
   });
 
   it('rejects truncation without a next cursor', async () => {

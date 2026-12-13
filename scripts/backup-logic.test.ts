@@ -110,13 +110,36 @@ describe('backup configuration', () => {
     expect(result).toMatchObject({ BACKUP_STORAGE_DRIVER: 'vercel-blob', NEON_DATABASE_URL_UNPOOLED: directUrl });
   });
 
-  it('accepts a neutral database URL and S3 without a Blob token', () => {
+  it('accepts a neutral database URL and S3 without a Blob token or custom endpoint', () => {
     const result = backupEnvSchema.parse({
       ...drive, BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3', S3_BUCKET: 'test-bucket',
       S3_REGION: 'us-east-1', S3_ACCESS_KEY_ID: 'test-key', S3_SECRET_ACCESS_KEY: 'test-secret',
-      S3_ENDPOINT: 'https://s3.example.test', S3_FORCE_PATH_STYLE: 'false',
     });
     expect(result).toMatchObject({ BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3', S3_FORCE_PATH_STYLE: false });
+  });
+
+  it('treats empty optional env strings from CI workflows as unset', () => {
+    const s3 = backupEnvSchema.parse({
+      ...drive,
+      BACKUP_DATABASE_URL: directUrl,
+      NEON_DATABASE_URL_UNPOOLED: '',
+      BACKUP_STORAGE_DRIVER: 's3',
+      BLOB_READ_WRITE_TOKEN: '',
+      S3_BUCKET: 'test-bucket',
+      S3_REGION: 'us-east-1',
+      S3_ACCESS_KEY_ID: 'test-key',
+      S3_SECRET_ACCESS_KEY: 'test-secret',
+      S3_ENDPOINT: '',
+      S3_FORCE_PATH_STYLE: '',
+    });
+    expect(s3).toMatchObject({ BACKUP_DATABASE_URL: directUrl, S3_ENDPOINT: undefined, S3_FORCE_PATH_STYLE: false });
+    const legacy = backupEnvSchema.parse({
+      ...drive,
+      BACKUP_DATABASE_URL: '',
+      NEON_DATABASE_URL_UNPOOLED: directUrl,
+      BLOB_READ_WRITE_TOKEN: 'blob-test',
+    });
+    expect(legacy).toMatchObject({ NEON_DATABASE_URL_UNPOOLED: directUrl, BACKUP_STORAGE_DRIVER: 'vercel-blob' });
   });
 
   it('requires one database URL and the settings specific to the selected store', () => {
@@ -124,7 +147,7 @@ describe('backup configuration', () => {
     expect(blob.error?.issues.map((issue) => issue.path[0])).toEqual(['BACKUP_DATABASE_URL', 'BLOB_READ_WRITE_TOKEN']);
     const s3 = backupEnvSchema.safeParse({ ...drive, BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3' });
     expect(s3.error?.issues.map((issue) => issue.path[0])).toEqual([
-      'S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'S3_ENDPOINT', 'S3_FORCE_PATH_STYLE',
+      'S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY',
     ]);
   });
 });

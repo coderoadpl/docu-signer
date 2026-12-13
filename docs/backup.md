@@ -79,11 +79,12 @@ metadata. Do not edit or delete the ledger during a month.
 
 The existing cron configuration continues to work unchanged. The script prefers
 `BACKUP_DATABASE_URL` and falls back to `NEON_DATABASE_URL_UNPOOLED`; the selected
-URL must be direct and use `postgres://` or `postgresql://`. `BACKUP_STORAGE_DRIVER`
-defaults to `vercel-blob`, which requires `BLOB_READ_WRITE_TOKEN`. For `s3`, set
-`S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_ENDPOINT`,
-and `S3_FORCE_PATH_STYLE` (`true` or `false`), without a Blob token. The backup
-identity needs bucket listing and object read access, not write access. Supply
+URL must be direct and use `postgres://` or `postgresql://`. `BACKUP_STORAGE_DRIVER` defaults to `vercel-blob`, which requires `BLOB_READ_WRITE_TOKEN`. For `s3`, set
+`S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` (with optional `S3_ENDPOINT`
+and `S3_FORCE_PATH_STYLE` for S3-compatible stores outside AWS), without a Blob token. The backup
+identity needs `s3:ListBucket` on the bucket and `s3:GetObject` on its objects; the runtime and
+migration identities need `s3:ListBucket` on the bucket (so missing keys return 404 rather than 403)
+plus `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on the bucket objects. Supply
 the new settings to the backup process when switching drivers; the existing
 cron workflow is not migrated by this change. The ZIP format, checksum and
 index files, retention, and transfer ledger work the same way for both stores.

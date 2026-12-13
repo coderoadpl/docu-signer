@@ -66,6 +66,7 @@ const DOC_PROMISED_ENFORCERS: readonly Enforcer[] = [
   { id: 'boundaries/external', config: 'eslint', doc: 'frontend-lint-plan.md §Phase 2' },
   { id: 'vercel-and-neon-only-in-adapters', config: 'depcruise', doc: 'architecture.md §Layers' },
   { id: 's3-sdk-only-in-adapters-storage', config: 'depcruise', doc: 'architecture.md §Storage and email ports' },
+  { id: 'aws-sdk-only-in-adapters', config: 'depcruise', doc: 'architecture.md §Storage and email ports' },
   { id: 'no-frameworks-in-core', config: 'depcruise', doc: 'architecture.md §Layers' },
   { id: 'core-domain-depends-on-nothing', config: 'depcruise', doc: 'architecture.md §Layers' },
   { id: 'web-features-are-islands', config: 'depcruise', doc: 'architecture.md §Frontend' },
