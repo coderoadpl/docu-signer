@@ -64,6 +64,47 @@ spec:
               volumeMounts:
                 - name: snapshot
                   mountPath: /snapshot
+            - name: dump-s3
+              image: docker.io/rclone/rclone:1.69.1@sha256:600f51856285df1ae5d91c8bb2682cbbe31bf109ebeeef9ecead6ca8c0ff6138
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  umask 077
+                  mkdir -p /snapshot/blobs
+                  rclone --config=/dev/null --cache-dir=/tmp/rclone-cache \
+                    copy --checkers=4 --transfers=4 --s3-provider=AWS --s3-env-auth=true --s3-region=eu-central-1 \
+                    ":s3:docu-signer--files" /snapshot/blobs
+                  cd /snapshot
+                  find blobs -type f -exec sha256sum {} + | sort -k 2 > blobs.sha256
+              env:
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: docu-signer-backup-env
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: docu-signer-backup-env
+                      key: AWS_SECRET_ACCESS_KEY
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 64Mi
+                  ephemeral-storage: 128Mi
+                limits:
+                  memory: 256Mi
+                  ephemeral-storage: 2Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: snapshot
+                  mountPath: /snapshot
+                - name: tmp
+                  mountPath: /tmp
           containers:
             - name: restic
               image: docker.io/restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
@@ -117,7 +158,7 @@ spec:
                   ephemeral-storage: 64Mi
                 limits:
                   memory: 256Mi
-                  ephemeral-storage: 512Mi
+                  ephemeral-storage: 2Gi
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

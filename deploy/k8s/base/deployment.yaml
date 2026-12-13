@@ -41,7 +41,7 @@ spec:
               ephemeral-storage: 64Mi
             limits:
               cpu: 500m
-              memory: 384Mi
+              memory: 640Mi
               ephemeral-storage: 512Mi
           envFrom:
             - configMapRef:
