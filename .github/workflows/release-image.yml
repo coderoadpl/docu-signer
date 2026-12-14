@@ -68,6 +68,21 @@ jobs:
           curl -fsS http://127.0.0.1:47100/ >/dev/null
           docker stop -t 15 docu-signer-verify
           test "$(docker inspect --format '{{.State.ExitCode}}' docu-signer-verify)" = "0"
+      - name: Build and verify backup container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --load \
+            -f Dockerfile.backup \
+            --tag docu-signer-backup:verify .
+          docker run --rm --read-only --tmpfs /tmp --entrypoint sh docu-signer-backup:verify -ec \
+            'test "$(id -u)" = "1000" && pg_dump --version | grep -q " 17\." && psql --version | grep -q " 17\." && command -v zip >/dev/null && command -v unzip >/dev/null'
+          set +e
+          out=$(docker run --rm --read-only --tmpfs /tmp docu-signer-backup:verify 2>&1)
+          rc=$?
+          set -e
+          test "$rc" -ne 0
+          printf '%s\n' "$out" | grep -q 'GOOGLE_SERVICE_ACCOUNT_JSON'
 
   publish:
     if: github.event_name != 'pull_request'
@@ -100,3 +115,16 @@ jobs:
             "${tags[@]}" --metadata-file "$RUNNER_TEMP/app.json" .
           digest=$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/app.json")
           printf 'Image: %s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish backup image and record digest
+        shell: bash
+        run: |
+          backup_image="ghcr.io/coderoadpl/docu-signer-backup"
+          tags=(--tag "${backup_image}:sha-${GITHUB_SHA}")
+          if [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
+            tags+=(--tag "${backup_image}:main")
+          fi
+          docker buildx build --platform linux/amd64 --push \
+            -f Dockerfile.backup \
+            "${tags[@]}" --metadata-file "$RUNNER_TEMP/backup.json" .
+          digest=$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/backup.json")
+          printf 'Backup image: %s@%s\n' "$backup_image" "$digest" >> "$GITHUB_STEP_SUMMARY"
