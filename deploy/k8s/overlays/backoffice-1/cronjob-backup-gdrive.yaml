@@ -1,0 +1,81 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: docu-signer-backup-gdrive
+spec:
+  schedule: "37 2 * * *"
+  timeZone: Europe/Warsaw
+  startingDeadlineSeconds: 3600
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: docu-signer-backup
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup-gdrive
+              image: ghcr.io/coderoadpl/docu-signer-backup:unreleased
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: BACKUP_STORAGE_DRIVER
+                  value: "s3"
+                - name: S3_BUCKET
+                  value: "docu-signer--files"
+                - name: S3_REGION
+                  value: "eu-central-1"
+                - name: GOOGLE_DRIVE_FOLDER_ID
+                  value: "1BAw0IrQhIq_etbM5vrj3b_Teo44LDtss"
+                - name: BACKUP_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: docu-signer-backup-env
+                      key: BACKUP_DATABASE_URL
+                - name: S3_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: docu-signer-backup-env
+                      key: AWS_ACCESS_KEY_ID
+                - name: S3_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: docu-signer-backup-env
+                      key: AWS_SECRET_ACCESS_KEY
+                - name: GOOGLE_SERVICE_ACCOUNT_JSON
+                  valueFrom:
+                    secretKeyRef:
+                      name: docu-signer-backup-gdrive-env
+                      key: GOOGLE_SERVICE_ACCOUNT_JSON
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 64Mi
+                  ephemeral-storage: 256Mi
+                limits:
+                  memory: 512Mi
+                  ephemeral-storage: 2Gi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
