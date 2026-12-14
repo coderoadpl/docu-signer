@@ -4,10 +4,13 @@ namespace: docu-signer
 images:
   - name: ghcr.io/coderoadpl/docu-signer
     digest: sha256:c1dfb7252c4682d9bc55de53553ca38e2b4484a0d8a043e84a82b63296d4881f
+  - name: ghcr.io/coderoadpl/docu-signer-backup
+    digest: sha256:d45a14bf95e9905af9d0b7ac7178dfc4dcd1985957b502807548f272a9a996da
 resources:
   - ../../base
   - namespace.yaml
   - configmap.yaml
   - ingress.yaml
   - cronjob-backup.yaml
+  - cronjob-backup-gdrive.yaml
   - networkpolicy-backup.yaml

@@ -51,13 +51,16 @@ Każdy kontener dostaje tylko potrzebne klucze (`dump-db`: URL bazy, `dump-s3`:
 klucze AWS z odczytem `docu-signer--files`, `restic`: hasło Restic i klucze AWS
 z zapisem `backoffice-1--backup/docu-signer/*`). Każda nocna migawka Restic
 obejmuje bazę (`database.sql` + `database.sql.sha256`) oraz obiekty S3
-(`blobs/**` + `blobs.sha256`). Przed przejęciem roli jedynej kopii trzeba
-jeszcze podpiąć zewnętrzny watchdog świeżości CronJoba (alert przy błędzie).
+(`blobs/**` + `blobs.sha256`).
 
 `Dockerfile.backup` definiuje osobny obraz `ghcr.io/coderoadpl/docu-signer-backup`
-z klientem PostgreSQL 17 i narzędziami ZIP dla opcjonalnej, dodatkowej kopii ZIP
-na Google Drive. Manifest `overlays/backoffice-1/cronjob-backup-gdrive.yaml`
-wymaga `Secret/docu-signer-backup-gdrive-env` z `GOOGLE_SERVICE_ACCOUNT_JSON`
-i używa ponownie URL-a bazy oraz kluczy S3 z odczytem `docu-signer--files`
-z `docu-signer-backup-env`. Nie jest jeszcze wpisany do `kustomization.yaml`:
-można go dołączyć dopiero po publikacji obrazu i przypięciu jego digestu.
+z klientem PostgreSQL 17 i narzędziami ZIP dla dodatkowej, nocnej kopii ZIP
+na Google Drive (`02:37 Europe/Warsaw`). Manifest
+`overlays/backoffice-1/cronjob-backup-gdrive.yaml` jest włączony w overlayu
+`backoffice-1` z przypiętym digestem obrazu, wymaga
+`Secret/docu-signer-backup-gdrive-env` z `GOOGLE_SERVICE_ACCOUNT_JSON` i używa
+ponownie URL-a bazy oraz kluczy S3 z odczytem `docu-signer--files`
+z `docu-signer-backup-env`. Zewnętrzny watchdog świeżości obu zadań CronJob
+(`backup-watch` w repo `fleet`) monitoruje `backoffice-1` co 2 godziny i przy
+błędzie lub opóźnieniu > 26 h wysyła krytyczny alert przez `fleet-sms-relay`
+(Beeper + SMS przez AWS).
