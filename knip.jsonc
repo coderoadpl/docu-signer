@@ -1,7 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "api/index.ts", // Vercel serverless entry (vercel.json), not inferable from a package script
     "eslint-plugin-agentproofarch/index.js", // loaded by eslint.config.js
     "eslint-plugin-agentproofarch/rules/*.test.js", // rule unit tests (vitest node project)
     "adapters/auth/auth.generate.ts", // @better-auth/cli generate config: codegen only, never imported
@@ -14,7 +13,6 @@
     "core/**/*.ts",
     "adapters/**/*.ts",
     "apps/**/*.{ts,tsx}",
-    "api/**/*.ts",
     "scripts/**/*.{ts,mjs}",
     "eslint-plugin-agentproofarch/**/*.js",
     "config-regression/**/*.ts"

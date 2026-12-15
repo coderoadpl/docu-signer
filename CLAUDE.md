@@ -16,7 +16,7 @@ upstream doctrine, and prefer simplicity + a delta line over new ADRs.
   knip (dead files + dependency hygiene; unused exports/types stay advisory
   during the PRD build-out — see `knip.jsonc`) +
   doc-lint (docs↔config enforcer coverage, injected count tokens, env-schema ⊆
-  `.env.example`, server↔Vercel CSP sync, dead relative links) + vitest with
+  `.env.example`, strict server CSP validation, dead relative links) + vitest with
   `--coverage` — the
   **static** gate; coverage thresholds are a ratchet floor (measured minimum
   rounded down, per-metric) enforced here, so a coverage regression fails
@@ -190,15 +190,16 @@ Per-layer one-screen summaries live beside the code — [`core/CLAUDE.md`](core/
   the CLI's read-only `document verify-seal` command constructs the PDF seal
   verification adapter, and the standalone DB/ops entrypoints `adapters/db/migrate.ts`,
   `adapters/db/seed.ts`, `adapters/db/seed-deploy.ts`, and
-  `scripts/backup.ts` and `scripts/migrate-blobs-to-s3.ts` are sanctioned
-  composition points outside the server root. Backup runs from the private `docu-signer--backup` repo's cron without
+  `scripts/backup.ts` are sanctioned
+  composition points outside the server root. Backup runs from the k3s
+  `docu-signer-backup-gdrive` CronJob without
   the server. Seed needs the real auth and
   database adapters to hash credentials and persist bootstrap data, just as
   migrate needs the real database adapter.
 - `apps/web` and `apps/cli` import `core/client` (+ auth client adapter), never
   `core/server`, never `adapters/db`.
-- `@vercel/*` / `@neondatabase/*` only inside `adapters/` (and the platform
-  entry `api/index.ts`).
+- Vendor SDKs (`@vercel/*` / `@neondatabase/*`) only inside `adapters/`; the
+  vendor boundary remains enforced even for retired vendors.
 - No `any`. No `as` (except `as const`). Parse with zod at every boundary.
 - Use-cases return `Result<T, AppError>` for domain errors; they do not catch
   infrastructure rejections (a thrown port promise) — those are normalized once
@@ -228,6 +229,13 @@ pnpm --silent run cli document list
 contract → port → use-case index → adapter schema → composition → server routes
 → client → client queries → CLI → web binding → web route, in that order, with
 tests at the core layer.
+
+## Production
+
+Production runs on self-hosted `backoffice-1` k3s, AWS S3 (`eu-central-1`)
+and OVH Managed PostgreSQL 17. Vercel hosting, Blob and Previews are retired.
+Nightly backups use `docu-signer-backup` (Restic S3) and
+`docu-signer-backup-gdrive` (Google Drive ZIP) CronJobs.
 
 ## Dev notes
 

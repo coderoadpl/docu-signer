@@ -31,12 +31,7 @@ const positiveBytes = (fallback: number): z.ZodType<number> =>
     z.number().int().positive().safe(),
   );
 
-// Platform-follows default read once at load: neon-http under Vercel, node-postgres
-// otherwise — an explicit DB_DRIVER always wins. Shared so the runtime server and
-// the build-time migrate/seed points resolve the driver identically.
-const dbDriverField = dbDriverSchema.default(
-  process.env.VERCEL ? 'neon-http' : 'node-postgres',
-);
+const dbDriverField = dbDriverSchema.default('node-postgres');
 
 const emptyToUndefined = <T extends z.ZodType>(schema: T) =>
   z.preprocess((value) => (value === '' ? undefined : value), schema);
@@ -93,21 +88,12 @@ export const serverEnvSchema = z.object({
   // (Caddy's on-demand-TLS `ask` endpoint). Set exclusively in the compose
   // stack, where it is reachable only on the container network and never
   // published; unset elsewhere, so the internal app does not start (dev, smoke,
-  // e2e and Vercel never expose the domain-check surface).
+  // e2e never expose the domain-check surface).
   INTERNAL_PORT: z.coerce.number().int().positive().optional(),
   DATABASE_URL: databaseUrlField,
   DB_DRIVER: dbDriverField,
   APP_BASE_DOMAIN: appBaseDomainField.default('localhost'),
   APP_BASE_URL: z.url().optional(),
-  // Set by Vercel on every deployment (`VERCEL=1`). Presence is the "we are
-  // deployed on Vercel" signal the hardening refinements key off.
-  VERCEL: z.string().optional(),
-  // Injected by Vercel into every deployment; previews derive their base URL
-  // and trusted auth origin from these instead of per-branch env vars.
-  VERCEL_URL: z.string().optional(),
-  VERCEL_BRANCH_URL: z.string().optional(),
-  // Vendor-neutral build attestation (mapped from VERCEL_GIT_COMMIT_SHA in the
-  // platform entry so the vendor name stays contained); surfaced by /api/health*.
   APP_COMMIT_SHA: z.string().optional(),
   BETTER_AUTH_SECRET: z.string().min(16).default(DEV_ONLY_SECRET),
   SECURE_COOKIES: z
@@ -124,10 +110,9 @@ export const serverEnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((value) => value === 'true'),
-  STORAGE_DRIVER: z.enum(['local-fs', 'vercel-blob', 's3']).default('local-fs'),
+  STORAGE_DRIVER: z.enum(['local-fs', 's3']).default('local-fs'),
   ...optionalS3Env.shape,
   STORAGE_LOCAL_PATH: z.string().default('/tmp/podpisy-storage'),
-  BLOB_READ_WRITE_TOKEN: emptyToUndefined(z.string().min(1).optional()),
   SEAL_CERT_PEM: z.string().min(1).optional(),
   SEAL_KEY_PEM: z.string().min(1).optional(),
   SEAL_P12_BASE64: z.string().min(1).optional(),
@@ -214,8 +199,7 @@ export const seedEnvSchema = z
 export const backupEnvSchema = z.object({
   BACKUP_DATABASE_URL: emptyToUndefined(z.url().optional()),
   NEON_DATABASE_URL_UNPOOLED: emptyToUndefined(z.url().optional()),
-  BACKUP_STORAGE_DRIVER: emptyToUndefined(z.enum(['vercel-blob', 's3']).default('vercel-blob')),
-  BLOB_READ_WRITE_TOKEN: serverEnvSchema.shape.BLOB_READ_WRITE_TOKEN,
+  BACKUP_STORAGE_DRIVER: emptyToUndefined(z.literal('s3').default('s3')),
   ...optionalS3Env.shape,
   GOOGLE_SERVICE_ACCOUNT_JSON: z.string().min(1),
   GOOGLE_DRIVE_FOLDER_ID: z.string().regex(/^[A-Za-z0-9_-]+$/),
@@ -228,14 +212,7 @@ export const backupEnvSchema = z.object({
       message: 'Set BACKUP_DATABASE_URL or NEON_DATABASE_URL_UNPOOLED',
     });
   }
-  if (data.BACKUP_STORAGE_DRIVER === 's3') {
-    validateS3Credentials(data, ctx);
-  } else if (data.BLOB_READ_WRITE_TOKEN === undefined) {
-    ctx.addIssue({
-      code: 'custom', path: ['BLOB_READ_WRITE_TOKEN'],
-      message: 'BLOB_READ_WRITE_TOKEN is required for vercel-blob backups',
-    });
-  }
+  validateS3Credentials(data, ctx);
 });
 
 /**

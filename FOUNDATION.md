@@ -27,7 +27,11 @@ each.
 ## Conscious deltas from agentproofarch
 
 - Kubernetes overlays and a Node image replace the upstream self-host stack;
-  the Vercel + Neon + Blob deployment remains as a rollback target. On
+  production runs on self-hosted `backoffice-1` k3s, AWS S3 (`eu-central-1`)
+  and OVH Managed PostgreSQL 17. Vercel hosting, Blob and Previews are retired;
+  the Vercel project, Blob store and Vercel-managed Neon database are deleted.
+  Node Postgres migrations record their journal in `public.__drizzle_migrations`
+  without `CREATE SCHEMA` (required by OVH Web Cloud DB). On
   `backoffice-1`, Traefik uses `externalTrafficPolicy: Cluster`, so auth and
   invitation rate limits share one node-IP bucket (accepted for 2 users unless
   Traefik is switched to `Local`).
@@ -58,19 +62,13 @@ each.
   `check`/`smoke`/`e2e`; `ai-review` deliberately runs only on PRs targeting
   `main`, so Opus reviews the whole batch once on the collective
   `staging → main` promotion PR, where the owner-approval wall applies).
-  `staging` deployments are Vercel Previews; production still releases only
-  from `main`.
-- Since 2026-08-16, Vercel previews build only for branches with an open PR and
-  commits touching the app, enforced by `ignoreCommand` through
-  `scripts/vercel-ignore-build.mjs`; production and `staging` always build.
-- Production deploys from `main` (Vercel tracks `main`); the upstream
-  `main → production` promotion stage is collapsed into the owner-review wall
-  on `main` itself — there is no `production` branch in this fork.
-- Remote post-deploy smoke runs on Production only — previews sit behind
-  Vercel Authentication, whose SSO interstitial an unauthenticated smoke
-  cannot pass; staging-by-preview verification is deliberately waived.
-- One shared Neon database and Blob store across Production and Preview — no
-  per-preview branch databases.
+  Production releases still require the owner-approved promotion into `main`.
+  The upstream `main → production` stage is collapsed into the review wall on
+  `main`; this fork has no `production` branch. Container images are published
+  by `release-image` and deployed with the Kubernetes overlay.
+- Remote production smoke runs daily at 07:17 UTC and by `workflow_dispatch`.
+  An optional `expected_sha` enables exact deploy attestation; without it the
+  health, headers and unauthenticated surface are still checked.
 - Env-seeded accounts are retired in favor of invitations; `db:seed:deploy`
   creates one bootstrap owner from `SEED_ADMIN1_*` only when the database has
   zero users, then becomes a permanent no-op (Together-pattern first-run bootstrap).
@@ -88,11 +86,7 @@ each.
 - Password reset is hidden until SMTP or SES is configured; dev/e2e use Mailpit.
 - Merges to `main` land as merge commits (GitHub UI or `gh pr merge --merge`)
   only after the owner's approving review; the ruleset blocks direct SSH
-  pushes to `main`. The prior SSH-merge delta's Vercel-Hobby author concern
-  (Hobby refused deploys of commits authored by an unconnected account) is
-  retired empirically, not by construction: the project moved to the paid
-  Vercel team, and on 2026-08-15 three agent-authored merge commits deployed
-  to production without issue.
+  pushes to `main`.
 - Remote post-deploy smoke drives the unauthenticated surface only (headers,
   the public API of the `default` tenant, health, deploy attestation) until
   the owner provisions a canary account and the `SMOKE_EMAIL`/`SMOKE_PASSWORD`
@@ -113,7 +107,9 @@ each.
 - The fresh-clone `quickstart:probe` and its CI step were removed with the demo
   verticals they drove; the README quickstart is now convention, not enforced.
 - `scripts/backup.ts` is a sanctioned standalone composition site because the cron backup runs without the server.
-- The nightly backup cron moved out of this public repo into the private `docu-signer--backup` repository, which checks out this repo and runs `scripts/backup.ts` — backup secrets and Actions logs stay off the public surface (owner ruling 2026-08-15).
+- Nightly backups run as k3s CronJobs on `backoffice-1`: `docu-signer-backup`
+  writes Restic snapshots to S3 and `docu-signer-backup-gdrive` writes a ZIP to
+  Google Drive. The private backup repository is no longer the production scheduler.
 - The user-preference resource consciously skips the CLI step of the 12-step chain: column preferences are a web-view concern with no CLI surface to configure.
 - API token `lastUsedAt` renders in Konto > Tokeny API despite the no-storage-timestamps rule: token hygiene is that security surface's purpose (agent decision 2026-08-02; owner may veto).
 - Document comment `createdAt` renders beside the comment because it records the user action of posting (owner request 2026-08-16); no other document storage timestamp is exposed.

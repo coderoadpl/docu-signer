@@ -6,6 +6,11 @@ claim adversarially verified (3 independent refutation votes; all findings
 below survived 3-0 unless noted). Findings are mid-2026 snapshots — free
 tiers move; re-verify before relying on a number.
 
+> Historical research, not the current deployment runbook: production now
+> runs on self-hosted k3s with OVH Managed PostgreSQL 17 and AWS S3. Vercel
+> hosting and Previews are retired; the provider comparisons below are not
+> active infrastructure requirements.
+
 ## Stripe webhook delivery (primary docs, all 3-0)
 
 - **Retries are the reliability backbone**: failed deliveries retry with

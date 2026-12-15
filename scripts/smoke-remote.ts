@@ -5,7 +5,7 @@ import { remoteSmokeTargetFromEnv } from './smoke-target.js';
 
 const baseUrl = process.env['BASE_URL'];
 if (!baseUrl) {
-  console.error('smoke:remote: FAIL\nBASE_URL is required (the deployment URL, e.g. https://app.vercel.app)');
+  console.error('smoke:remote: FAIL\nBASE_URL is required (the deployment URL, e.g. https://docu-signer.coderoad.pl)');
   process.exit(2);
 }
 const target = remoteSmokeTargetFromEnv(baseUrl, process.env);

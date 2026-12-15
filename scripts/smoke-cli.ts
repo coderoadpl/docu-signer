@@ -185,12 +185,10 @@ const assertPublicSurface = async (baseUrl: string, tenant: string): Promise<voi
     discoveryResponse.headers.get('access-control-allow-origin') === '*',
     'public discovery must allow cross-origin reads',
   );
-  if (discoveryResponse.headers.get('x-vercel-id') === null) {
-    assert(
-      discoveryResponse.headers.get('cache-control') === publicCacheControl('discovery'),
-      'public discovery must use the shared cache policy',
-    );
-  }
+  assert(
+    discoveryResponse.headers.get('cache-control') === publicCacheControl('discovery'),
+    'public discovery must use the shared cache policy',
+  );
   const discoveryEnvelope = envelope.parse(await discoveryResponse.json());
   assert(discoveryEnvelope.ok, 'public discovery must return an ok envelope');
   const discovery = discoverySchema.parse(discoveryEnvelope.data);

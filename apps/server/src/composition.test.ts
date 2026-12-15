@@ -88,12 +88,11 @@ describe('selectPasswordResetEnabled', () => {
   });
 
   it('is hidden on deploys without SMTP configured', () => {
-    expect(selectPasswordResetEnabled(env({ VERCEL: '1', SECURE_COOKIES: true }))).toBe(false);
+    expect(selectPasswordResetEnabled(env({ SECURE_COOKIES: true }))).toBe(false);
   });
 
   it('is enabled on deploys with an explicit SMTP sender', () => {
     expect(selectPasswordResetEnabled(env({
-      VERCEL: '1',
       SECURE_COOKIES: true,
       SMTP_HOST: 'smtp.example.com',
       SMTP_PORT: 587,
@@ -103,7 +102,6 @@ describe('selectPasswordResetEnabled', () => {
 
   it('is enabled on deploys with a complete SES block', () => {
     expect(selectPasswordResetEnabled(env({
-      VERCEL: '1',
       SECURE_COOKIES: true,
       EMAIL_TRANSPORT: 'ses',
       AWS_REGION: 'eu-central-1',
@@ -123,16 +121,6 @@ describe('selectStoragePort', () => {
     });
   });
 
-  it('wires Vercel Blob storage when selected', async () => {
-    const storage = selectStoragePort(
-      env({
-        STORAGE_DRIVER: 'vercel-blob',
-        BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_store_secret',
-      }),
-    );
-    expect(typeof storage.createUploadUrl).toBe('function');
-  });
-
   it('wires S3 without issuing a direct upload URL', async () => {
     const storage = selectStoragePort(env({
       STORAGE_DRIVER: 's3', S3_BUCKET: 'private-test', S3_REGION: 'us-east-1',
@@ -145,11 +133,6 @@ describe('selectStoragePort', () => {
     expect(() => selectStoragePort(env({ STORAGE_DRIVER: 's3' }))).toThrow(/S3_BUCKET/);
   });
 
-  it('fails fast when Vercel Blob storage has no token', () => {
-    expect(() => selectStoragePort(env({ STORAGE_DRIVER: 'vercel-blob' }))).toThrow(
-      /BLOB_READ_WRITE_TOKEN/,
-    );
-  });
 });
 
 describe('selectPdfSealCredentials', () => {
