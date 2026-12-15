@@ -29,7 +29,9 @@ each.
 - Kubernetes overlays and a Node image replace the upstream self-host stack;
   production runs on self-hosted `backoffice-1` k3s, AWS S3 (`eu-central-1`)
   and OVH Managed PostgreSQL 17. Vercel hosting, Blob and Previews are retired;
-  the Vercel project and Blob store are deleted. On
+  the Vercel project, Blob store and Vercel-managed Neon database are deleted.
+  Node Postgres migrations record their journal in `public.__drizzle_migrations`
+  without `CREATE SCHEMA` (required by OVH Web Cloud DB). On
   `backoffice-1`, Traefik uses `externalTrafficPolicy: Cluster`, so auth and
   invitation rate limits share one node-IP bucket (accepted for 2 users unless
   Traefik is switched to `Local`).
