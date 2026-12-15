@@ -50,9 +50,7 @@ module.exports = {
     {
       name: 'vercel-and-neon-only-in-adapters',
       severity: 'error',
-      comment:
-        'Zero platform lock-in in core and apps (PRD: Goals). api/index.ts is the sanctioned exemption: it is the Vercel platform entry (PRD §0 Errata).',
-      from: { pathNot: '^(adapters|api/index\\.ts)' },
+      from: { pathNot: '^adapters' },
       to: { path: 'node_modules/(@vercel|@neondatabase)' },
     },
     {

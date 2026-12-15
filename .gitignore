@@ -6,7 +6,6 @@ playwright-report/
 .turbo/
 *.log
 
-.vercel
 .pnpm-store/
 .env*
 !.env.example

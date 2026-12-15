@@ -107,7 +107,7 @@ package.
 - Review rule (Phase 4 candidate once patterns settle): request handlers and
   use-cases annotate spans, they do not emit events — emission belongs to the
   middleware, exactly once.
-- Platform note: on Vercel both pipelines must flush before the invocation
-  freezes — `startServerObservability` returns one force-flush hook draining the
-  OTel batch **and** `Sentry.flush()`, called in the `api/index.ts` finally
-  block; on Docker the long-lived process flushes normally. Same seam everywhere.
+- The long-lived Node process on k3s drains HTTP connections, closes the
+  database pool and flushes observability during SIGTERM/SIGINT shutdown.
+  `startServerObservability` returns the hook draining OTel and Sentry;
+  `apps/server/src/entry.node.ts` invokes it in the shutdown sequence.

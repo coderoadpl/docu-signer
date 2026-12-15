@@ -36,7 +36,6 @@ import { createNoopEmailPort } from '#adapters/email/noop.js';
 import { createLocalFsStorage } from '#adapters/storage/local-fs.js';
 import { createS3Storage } from '#adapters/storage/s3.js';
 import { readS3StorageSettings } from '#core/server/config.js';
-import { createVercelBlobStorage } from '#adapters/storage/vercel-blob.js';
 import { createUserPreferenceRepository } from '#adapters/db/user-preferences-repository.js';
 import { createTenantSettingsRepository } from '#adapters/db/tenant-settings-repository.js';
 import { createTenantAccountRepository } from '#adapters/db/tenant-accounts-repository.js';
@@ -185,12 +184,6 @@ export const selectPasswordResetEnabled = (env: Env): boolean => {
 };
 
 export const selectStoragePort = (env: Env): StoragePort => {
-  if (env.STORAGE_DRIVER === 'vercel-blob') {
-    if (!env.BLOB_READ_WRITE_TOKEN) {
-      throw new Error('STORAGE_DRIVER=vercel-blob requires BLOB_READ_WRITE_TOKEN');
-    }
-    return createVercelBlobStorage(env.BLOB_READ_WRITE_TOKEN);
-  }
   if (env.STORAGE_DRIVER === 's3') return createS3Storage(readS3StorageSettings(env));
   return createLocalFsStorage(env.STORAGE_LOCAL_PATH);
 };
@@ -238,10 +231,6 @@ export const createDeps = (env: Env): AppDeps => {
 
   const baseTrustedOrigins = [
     env.APP_BASE_URL,
-    // The deployment's own origin: previews and staging serve the SPA from
-    // their generated Vercel URL, so auth POSTs arrive with that Origin.
-    ...(env.VERCEL_URL ? [`https://${env.VERCEL_URL}`] : []),
-    ...(env.VERCEL_BRANCH_URL ? [`https://${env.VERCEL_BRANCH_URL}`] : []),
     `http://*.${env.APP_BASE_DOMAIN}`,
     `https://*.${env.APP_BASE_DOMAIN}`,
     // Wildcard entries above don't match origins carrying an explicit port.

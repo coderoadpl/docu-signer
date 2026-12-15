@@ -6,8 +6,7 @@ The architecture is defined in [docs/architecture.md](docs/architecture.md)
 this repo is the **walking skeleton**: authentication, account security,
 tenant-scoped document storage, health surfaces, a CLI and a web SPA. Tenant
 resolution remains infrastructure; tenant, staff, member and domain-management
-surfaces from the upstream demo are intentionally absent. The upstream reference is live at
-<https://agentproofarch.vercel.app> (`demo@agentproofarch.dev` / `demo1234`).
+surfaces from the upstream demo are intentionally absent.
 
 ## Quickstart (local demo)
 
@@ -147,8 +146,8 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow (~5
   semantics CI uses; add dependencies with `pnpm add`), dependency-cruiser, `knip`
   (dead files + dependency hygiene), `doc-lint`
   (docs ↔ enforcer-config, injected counts, env-schema ↔ `.env.example`,
-  server ↔ Vercel CSP sync, dead links), and vitest with coverage across
-  **<!--count:test-files-->122<!--/count--> test files**; coverage thresholds are
+  strict server CSP validation, dead links), and vitest with coverage across
+  **<!--count:test-files-->119<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `agentproofarch_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → document archive →
@@ -187,19 +186,20 @@ tenant-scoped use-case takes `ctx.identity` and every repository call requires
 
 ## Deployment
 
-The Vercel serverless target remains available through `vercel.json` and
-`api/index.ts`, with Neon selected by `DB_DRIVER=neon-http`. The deploy seed
-binds `APP_BASE_DOMAIN` to the fixed `default` tenant. A separate [container
-and Kubernetes package](deploy/k8s/README.md) runs Node with PostgreSQL and S3;
-adding that package does not switch the active deployment.
+Production runs at <https://docu-signer.coderoad.pl> on self-hosted
+`backoffice-1` k3s with AWS S3 (`eu-central-1`) and OVH Managed PostgreSQL 17.
+The Node process serves both the API and SPA; uploads use the same-origin API.
+Vercel hosting, Vercel Blob and Vercel Previews are retired, and the project
+and Blob store are deleted. The [Kubernetes package](deploy/k8s/README.md)
+contains the deployment overlays and pinned container digests.
 
 ## Backups
 
-The nightly backup cron runs from the private `docu-signer--backup` repository,
-which checks out this repo and runs `scripts/backup.ts` to create a full
-PostgreSQL + private Blob ZIP in a dedicated Google Workspace Shared Drive.
-Setup, retention, guards, and the exact restore procedure are in the
-[backup runbook](docs/backup.md).
+Nightly k3s CronJobs run on `backoffice-1`: `docu-signer-backup` writes
+PostgreSQL and object snapshots to Restic S3, while
+`docu-signer-backup-gdrive` runs `scripts/backup.ts` to create a self-contained
+PostgreSQL + S3 ZIP on Google Drive. Setup, retention and restore checks are
+in the [backup runbook](docs/backup.md).
 
 ## Operating hygiene for agent-driven repos
 
@@ -210,12 +210,11 @@ humans who own the platform; the architecture (`docs/architecture.md`
 §Environments) is where the enforced version lives.
 
 - **Production secrets live only in the platform env store, set by humans.** Real
-  `BETTER_AUTH_SECRET`, database URLs and provider keys are entered in Vercel's
-  environment UI, scoped per environment, by a person — never committed, never
+  `BETTER_AUTH_SECRET`, database URLs and provider keys are provisioned as Kubernetes
+  Secrets by a person — never committed, never
   pasted into an agent session. `.env.example` documents *names* only. An agent
-  works against local dev or a preview, whose secrets are disposable.
-- **Agents never hold production access.** No platform CLI (`vercel`, `neonctl`,
-  cloud provider CLIs) stays logged in on a machine an agent drives, and no
+  works against local dev or isolated staging, whose secrets are disposable.
+- **Agents never hold production access.** No production cluster or cloud provider CLI stays logged in on a machine an agent drives, and no
   production database URL is reachable from an agent's shell. "Deweloper ani agent
   nigdy nie działa bezpośrednio na produkcji" — production is reached only through
   the promotion gate below, never a direct connection.
@@ -224,24 +223,24 @@ humans who own the platform; the architecture (`docs/architecture.md`
   outside the worktree, network to production hosts, `rsync`/`rm -rf` on shared
   mounts, and launching platform CLIs. A blocked command is enforcement; a
   documented "please don't" is not.
-- **Production release is an owner-approved PR gate.** In this fork Vercel
-  tracks `main` and there is no `production` branch, so the wall sits on
+- **Production release is an owner-approved PR gate.** In this fork the production release
+  source is `main` and there is no `production` branch, so the wall sits on
   `main` itself: since 2026-08-15 the `require-gates` ruleset requires a PR
   with one approving **owner** review plus green
   `check`/`smoke`/`e2e`/`ai-review` before anything lands, with no bypass
   actors (see FOUNDATION.md) — the agent (a machine account) prepares PRs;
   the owner promotes by approving — the merge itself may then be executed by
   either party. The same commit flows feature
-  branch → preview → `main` (production); only env vars differ, and the owner
-  reviews the diff **before** the merge that triggers the secret-exposed
-  production build.
+  branch → `staging` → `main`; the self-hosted overlay pins the released image, and the owner
+  reviews the diff **before** the production rollout.
 - **The AI-review gate fails closed.** A review check that cannot run — limits
   hit, tool unavailable, timeout — is a **red** check, never a skipped/green one.
   "Could not verify" and "verified safe" must never collapse to the same colour;
   an inability to run blocks the merge exactly like a found defect.
 - **Post-deploy SHA attestation is the trust anchor.** Every deploy exposes its
   build commit SHA on `/api/health*`, and `smoke:remote` asserts the live SHA
-  equals the SHA that was reviewed and promoted. That attestation — not a claim in
+  equals `EXPECTED_SHA` when supplied. The daily smoke runs without a SHA;
+  dispatch `post-deploy-smoke` with `expected_sha` for release attestation. That attestation — not a claim in
   a log — is what proves the running code is the code that passed the gates.
 
 ### The `ai-review` gate (implementation of "fails closed")

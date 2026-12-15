@@ -21,7 +21,6 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 
 import { createS3BackupStorage } from '#adapters/storage/s3.js';
-import { createVercelBlobBackupStorage } from '#adapters/storage/vercel-blob.js';
 import { backupEnvSchema, readS3StorageSettings } from '#core/server/config.js';
 import type { BackupStoragePort } from '#core/server/index.js';
 
@@ -839,7 +838,7 @@ const restoreText = `Docu Signer backup format ${FORMAT_VERSION}
 2. Create an empty target PostgreSQL database on the same or a newer PostgreSQL major version. Restore with:
    psql "$TARGET_DATABASE_URL_UNPOOLED" -v ON_ERROR_STOP=1 -f database.sql
    The dump deliberately omits the platform-provisioned neon_auth schema (the app never writes it); a platform-managed target recreates it on its own.
-3. Create an empty private object store. For S3, use scripts/migrate-blobs-to-s3.ts with --from-backup-dir. For Vercel Blob, upload each manifest entry with private access, no random suffix, and its original content type.
+3. Create an empty private S3 bucket. Upload each blobs/<pathname> from the manifest to its original key with its recorded content type. Verify every uploaded object against the manifest size and SHA-256.
 4. Use INDEX.txt to identify document files during triage. Verify every restored document_files.storage_key exists and matches the manifest size, content type, and SHA-256.
 5. Configure the new database URLs and storage credentials, deploy, and smoke-test sign-in, document listing, preview, and download before allowing writes.
 `;
@@ -906,11 +905,8 @@ const pruneDriveBackups = async (
   return removed;
 };
 
-const selectBackupStorage = (env: z.output<typeof backupEnvSchema>): BackupStoragePort => {
-  if (env.BACKUP_STORAGE_DRIVER === 's3') return createS3BackupStorage(readS3StorageSettings(env));
-  if (!env.BLOB_READ_WRITE_TOKEN) throw new Error('BLOB_READ_WRITE_TOKEN is required for vercel-blob backups');
-  return createVercelBlobBackupStorage(env.BLOB_READ_WRITE_TOKEN);
-};
+const selectBackupStorage = (env: z.output<typeof backupEnvSchema>): BackupStoragePort =>
+  createS3BackupStorage(readS3StorageSettings(env));
 
 const main = async (): Promise<void> => {
   const env = backupEnvSchema.parse(process.env);

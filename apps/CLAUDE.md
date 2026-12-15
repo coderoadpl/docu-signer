@@ -9,7 +9,8 @@ editing `apps/`.
 
 The deliverable edges: `server/` (Hono composition + routes), `web/` (the SPA),
 `cli/` (the command-line client). Composition and delivery only — no domain
-logic lives here.
+logic lives here. Production uses the Node entry on `backoffice-1` k3s;
+Vercel hosting and Previews are retired.
 
 ## What it may import
 
@@ -20,7 +21,7 @@ logic lives here.
   `cliCtx`). The CLI may also import the read-only PDF seal verification
   adapter for `document verify-seal`. **Never** `core/server`, **never**
   `adapters/db`.
-- `@vercel/*` / `@neondatabase/*` only via `adapters/` and `api/index.ts`.
+- `@vercel/*` / `@neondatabase/*` only via `adapters/`; no platform-entry exception.
 
 ## What may import it
 

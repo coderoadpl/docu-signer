@@ -8,7 +8,9 @@ normative). This file is the one-screen distillation for anyone editing `core/`.
 
 Pure TypeScript: the domain model, use-cases, the wire contract, and the HTTP
 client. No infrastructure, no framework, no I/O. It is the stable centre every
-adapter and app is written against.
+adapter and app is written against. Runtime storage drivers are `local-fs`
+and `s3`; backups use S3 only. Database drivers remain `node-postgres` and
+`neon-http`, with `node-postgres` as the platform-independent default.
 
 ## What it may import
 

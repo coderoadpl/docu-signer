@@ -283,7 +283,6 @@ export default tseslint.config(
         // the element type is pre-wired so boundaries hold when the adapter lands.
         { type: 'adapter-domains', pattern: 'adapters/domain-provisioning/**', mode: 'full' },
         { type: 'app-server', pattern: 'apps/server/**', mode: 'full' },
-        { type: 'platform-entry', pattern: 'api/**', mode: 'full' },
         { type: 'web-main', pattern: 'apps/web/src/main.tsx', mode: 'full' },
         { type: 'web-api', pattern: 'apps/web/src/api.ts', mode: 'full' },
         // ADR-0011 Decision 4: the shell is split — the chrome skeleton lives in
@@ -369,10 +368,6 @@ export default tseslint.config(
                 'adapter-domains',
                 'app-server',
               ],
-            },
-            {
-              from: ['platform-entry'],
-              allow: ['app-server'],
             },
             {
               from: ['app-web'],
