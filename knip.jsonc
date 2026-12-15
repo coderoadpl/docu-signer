@@ -5,6 +5,7 @@
     "eslint-plugin-agentproofarch/rules/*.test.js", // rule unit tests (vitest node project)
     "adapters/auth/auth.generate.ts", // @better-auth/cli generate config: codegen only, never imported
     "scripts/*.{ts,mjs}", // each script runs via a package script or by hand
+    "deploy/k8s/overlays/backoffice-1/autodeploy.mjs",
     "e2e/*.spec.ts", // Playwright specs
     "visual/*.spec.ts", // Playwright visual-regression specs (ADR-0008)
     "**/*.test.{ts,tsx}" // vitest suites (the config uses nested projects the plugin can't fully infer)
