@@ -145,6 +145,19 @@ describe('Node Postgres migration runner', () => {
     expect(mocks.end).toHaveBeenCalledOnce();
   });
 
+  it('preserves the original migration error when rollback fails on a dropped connection', async () => {
+    const failure = new Error('connection terminated mid-migration');
+    const query = mocks.query.getMockImplementation();
+    mocks.query.mockImplementation((sql, values) => {
+      if (sql === 'SELECT 1') return Promise.reject(failure);
+      if (sql === 'ROLLBACK') return Promise.reject(new Error('client closed'));
+      if (!query) throw new Error('Missing mock query');
+      return query(sql, values);
+    });
+    await expect(runNodePostgresMigrations(options)).rejects.toBe(failure);
+    expect(mocks.end).toHaveBeenCalledOnce();
+  });
+
   it('closes the client when connecting fails without attempting a transaction', async () => {
     mocks.connect.mockRejectedValue(new Error('connection refused'));
     await expect(runNodePostgresMigrations(options)).rejects.toThrow('connection refused');
