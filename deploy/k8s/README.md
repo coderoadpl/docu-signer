@@ -12,7 +12,7 @@ Jeśli pakiet jest prywatny, klaster potrzebuje własnego `imagePullSecret`.
 | --- | --- | --- |
 | `test-1` | Port-forward usługi `docu-signer`: `9471:80`; aplikacja pod `http://localhost:9471` | Osobna baza testowa na `postgres.postgres.svc.cluster.local:5432` oraz jednorazowy bucket `docu-signer-rehearsal` w SeaweedFS. Zastąpienie poda S3 usuwa obiekty testowe. |
 | `staging-1` | HTTPS przez Traefik i issuer `letsencrypt`; namespace `docu-signer` zakłada administrator klastra | Osobna baza i bucket S3, bez danych ani poświadczeń produkcyjnych. |
-| `backoffice-1` | HTTPS przez Traefik, issuer `letsencrypt-prod`, HSTS | Neon i bucket `docu-signer--files`; nocny backup bazy i obiektów S3 w Restic. |
+| `backoffice-1` | HTTPS przez Traefik, issuer `letsencrypt-prod`, HSTS | OVH Web Cloud DB (PostgreSQL 17, port `35579`) i bucket `docu-signer--files`; nocny backup bazy i obiektów S3 w Restic oraz ZIP na Google Drive. |
 
 Każdy overlay wymaga sekretu `docu-signer-env` z `DATABASE_URL`,
 `BETTER_AUTH_SECRET`, `S3_ACCESS_KEY_ID` i `S3_SECRET_ACCESS_KEY`. Dla parytetu
