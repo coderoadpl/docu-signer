@@ -153,8 +153,8 @@ export async function reconcileDeployments({ requestKubernetes, resolveDigest = 
 export async function main() {
   const serviceAccount = '/var/run/secrets/kubernetes.io/serviceaccount';
   const requestKubernetes = createKubernetesClient({
-    host: process.env.KUBERNETES_SERVICE_HOST,
-    port: process.env.KUBERNETES_SERVICE_PORT,
+    host: process.env.KUBERNETES_SERVICE_HOST ?? 'kubernetes.default.svc',
+    port: process.env.KUBERNETES_SERVICE_PORT ?? '443',
     token: readFileSync(`${serviceAccount}/token`, 'utf8').trim(),
     ca: readFileSync(`${serviceAccount}/ca.crt`),
   });
@@ -162,8 +162,9 @@ export async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  main().catch(() => {
-    console.error('Autodeploy failed; inspect Job status and rollout before retrying');
+  main().catch((error) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Autodeploy failed: ${reason}`);
     process.exitCode = 1;
   });
 }
