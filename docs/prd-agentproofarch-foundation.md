@@ -10,12 +10,15 @@
 > stories land as a multi-PR program; the sub-packages and their order are
 > tracked on the board, not in this document.
 >
-> **Podpisy fork scope:** Vercel remains the packaged deployment target.
-> Self-host packaging and its CI gate are not shipped here; the Node runtime,
-> node-postgres driver, caddy provisioner, and internal domain-check app remain
-> available for externally owned packaging.
+> **Podpisy fork scope (updated 2026-12-16):** Vercel hosting, `vercel.json`,
+> `api/index.ts`, and Vercel Blob are retired and removed. Production runs on a
+> self-hosted Node container (`Dockerfile`, `apps/server/src/entry.node.ts`,
+> `node-postgres`, S3-compatible storage, verified by `release-image`), with
+> deployment manifests maintained in the private infrastructure repository;
+> [FOUNDATION.md](../FOUNDATION.md) and [architecture.md](architecture.md)
+> record the current runtime.
 
-## 0. Errata (mechanical corrections, 2026-07-20)
+## 0. Errata (mechanical corrections, 2026-07-20; updated 2026-12-16)
 
 This PRD is the original accepted source; some of its concrete mechanics drifted
 from what the demo actually shipped. The corrections below supersede the cited
@@ -23,12 +26,13 @@ passages **on mechanics only** — they do not re-adjudicate scope (settled by t
 Status note above: full scope accepted for build). Where this block and
 the body disagree, this block wins.
 
-- **Platform entry file (§2 Goals, §3.1 `apps/server`, §3.2, US-023).** There is
-  no `entry.vercel.ts`. The Vercel entry is `api/index.ts`, which exports a
-  node-style handler via `@hono/node-server/vercel` (see
-  [ADR-0003](decisions/0003-vercel-environments.md) §4). Everywhere the PRD says
-  `entry.vercel.ts` (including the `@vercel/*`/`@neondatabase/*` containment
-  exemption), read `api/index.ts`.
+- **Platform entry file retired (§2 Goals, §3.1 `apps/server`, §3.2, US-023).**
+  There is no `entry.vercel.ts` and the former Vercel entry `api/index.ts` has
+  been deleted alongside Vercel hosting. `@vercel/*` and `@neondatabase/*`
+  imports are restricted strictly to `adapters/` with **no platform-entry
+  exception** (enforced by `vercel-and-neon-only-in-adapters` in
+  `.dependency-cruiser.cjs` and `eslint.config.js`). The server entry is
+  `apps/server/src/entry.node.ts`.
 - **Module resolution (§3.1, US-001 acceptance).** There are **no** tsconfig
   path aliases `@core/*`/`@adapters/*`. The repo uses Node **subpath imports**
   declared in `package.json` (`"imports": { "#core/*": "./core/*",

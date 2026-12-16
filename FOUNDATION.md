@@ -29,11 +29,14 @@ each.
 - A self-hosted Node container with S3-compatible object storage and PostgreSQL
   17 replaces the upstream hosting stack. Vercel hosting, Blob and Previews are
   retired; the Vercel project, Blob store and Vercel-managed Neon database are
-  deleted. Deployment manifests, Kubernetes overlays, backup CronJobs and
-  pull-based rollouts live in the private `coderoadpl/docu-signer--backup`
-  infrastructure repository. Node Postgres migrations record their journal in
-  `public.__drizzle_migrations` without `CREATE SCHEMA`, compatible with managed
-  PostgreSQL hosts that disallow schema creation.
+  deleted, `api/index.ts` is removed along with its platform-entry lint/depcruise
+  exemption (leaving `@vercel/*` and `@neondatabase/*` restricted strictly to
+  `adapters/`), and `scripts/vercel-ignore-build.mjs` is deleted. Deployment
+  manifests, Kubernetes overlays, backup CronJobs and pull-based rollouts live in
+  the private `coderoadpl/docu-signer--backup` infrastructure repository. Node
+  Postgres migrations record their journal in `public.__drizzle_migrations`
+  without `CREATE SCHEMA`, compatible with managed PostgreSQL hosts that disallow
+  schema creation.
 - Branch rulesets armed 2026-08-15: `protect-main-history` (no deletion, no
   force-push, no bypass) and `require-gates` (PR with one approving owner
   review + required checks `check`/`smoke`/`e2e`/`ai-review`, merge commits
