@@ -1,31 +1,28 @@
 # ADR-0003: Vercel environments — dev, staging, prod + previews on Hobby
 
-> **Partially superseded in Podpisy on 2026-08-01.** Vercel/Neon deployment and
-> attestation remain; tenant-domain provisioning and todo-based smoke do not.
+> **Retired in Podpisy on 2026-12-16.** Vercel hosting, Vercel Previews,
+> `scripts/vercel-ignore-build.mjs`, `vercel.json`, `api/index.ts`, Vercel Blob,
+> and the Vercel-managed Neon store are retired and deleted. Production runs on
+> self-hosted Kubernetes with S3-compatible object storage and PostgreSQL 17,
+> with deployment manifests maintained in the private infrastructure repository
+> and `main` gated by `protect-main-history` + `require-gates` (see
+> [FOUNDATION.md](../../FOUNDATION.md), [architecture.md](../architecture.md)
+> §Deployment, and [deploy-promotion.md](../deploy-promotion.md)). Everything
+> below is preserved as historical upstream/pre-migration reference only.
 
-Status: accepted (2026-07-14); **release and storage topology superseded
-(2026-07-24, 2026-07-27)** — see note below and
-[architecture.md](../architecture.md) §Environments (normative).
+Status: **retired / superseded (2026-12-16)** — originally accepted
+(2026-07-14), previously amended (2026-07-24, 2026-07-27, 2026-08-15,
+2026-08-16); see [FOUNDATION.md](../../FOUNDATION.md) and
+[architecture.md](../architecture.md) §Deployment for the current runtime.
 
-> **Superseding notes (2026-07-24, 2026-07-27; fork reality 2026-08-15).**
-> Decision point 1's release mapping changed **upstream**: staging is `main`
-> (its Preview on a stable URL), production is a dedicated `production` branch
-> under Vercel Production Branch Tracking, and a release is an owner-approved
-> PR `main → production` gated by the `production-protection` ruleset. **This
-> fork adapts that pattern without a `production` branch**: Vercel builds
-> production from `main`, and the release gate is the `require-gates`
-> owner-review wall on every PR into `main` (armed 2026-08-15; FOUNDATION.md);
-> agents act as a machine account. This fork also supersedes point 2:
-> Production and Preview use one shared Neon database and Blob store, with no
-> per-preview branches ([FOUNDATION.md](../../FOUNDATION.md)). Build-time
-> migration/admin bootstrap (point 3), entry/routing (point 4), Frankfurt
-> co-location (point 5) and the single-tenant `*.vercel.app` constraint (point
-> 6) remain. Since 2026-08-16, previews build only for branches with an open PR
-> and only for commits touching the app, enforced by `ignoreCommand` through
-> `scripts/vercel-ignore-build.mjs`. Everything below records the original
-> decision; where a point was superseded (release mapping in point 1) or
-> rewritten to fork reality (storage in point 2), this note and FOUNDATION.md
-> are authoritative.
+> **Historical superseding notes (2026-07-24 – 2026-08-16, now retired).**
+> Before the 2026-12 migration off Vercel, decision point 1's release mapping
+> changed upstream (staging on `main`, production on a `production` branch) and
+> this fork adapted it onto `main` via `require-gates`, ran Production and
+> Preview on one shared Neon database and Blob store, and gated previews through
+> the now-deleted `scripts/vercel-ignore-build.mjs`. All of those Vercel
+> mechanisms have since been removed; [FOUNDATION.md](../../FOUNDATION.md) and
+> [architecture.md](../architecture.md) are authoritative.
 
 ## Context
 

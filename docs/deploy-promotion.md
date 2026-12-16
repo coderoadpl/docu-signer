@@ -1,150 +1,82 @@
-# Deploy release runbook (Vercel target)
+# Publikacja wydania na własnym klastrze
 
-> **Fork caveat (docu-signer, updated 2026-08-15).** The two-branch
-> `main → production` setup below describes the upstream pattern. This fork
-> has no `production` branch — Vercel builds production from `main`, and the
-> release gate is enforced on `main` by the rulesets armed 2026-08-15
-> (`protect-main-history` + `require-gates`: PR, one approving owner review,
-> the four required checks, no bypass — FOUNDATION.md). The ruleset steps and
-> branch names below (`production-protection`, `main-gates`) are the
-> **upstream pattern**, not this fork's armed configuration — read them the
-> way architecture.md §Environments and ADR-0003 read them: as the pattern the
-> `main`-only wall adapts, never as steps to perform here.
+Produkcja <https://docu-signer.coderoad.pl> działa jako samodzielnie hostowany
+kontener Node na Kubernetes, z magazynem obiektów zgodnym z S3 i PostgreSQL 17.
+Obraz Node obsługuje API i SPA z jednego originu. Manifesty, overlaye,
+harmonogramy zadań oraz automatyzacja wdrożeń są utrzymywane w osobnym prywatnym
+repozytorium infrastruktury `coderoadpl/docu-signer--backup`; publiczne
+repozytorium aplikacji zawiera ogólne pliki budowania obrazów. Vercel hosting,
+Vercel Blob i Vercel Previews są wycofane; projekt i magazyn Blob są usunięte.
+Nie stanowią ścieżki rollbacku.
 
-The step-by-step companion to [architecture.md](architecture.md) §Environments.
-That section is normative; in this fork its rule lands as: **production is
-released by the owner approving a pull request into `main`; the merge triggers
-the production build, so the owner's diff review happens *before* the build
-that sees production secrets.** This file is the procedure that makes that
-true and keeps it true.
-The approval is the one step only the owner can perform, from a device the
-agent does not control; once it is given and the four checks are green, the
-merge itself may be executed by the agent (`gh pr merge --merge`) or the
-owner (both 2026-08-15 rulings archived in owner-rulings.md). The ruleset
-dismisses stale approvals on every new push, so what merges is exactly the
-snapshot the owner approved.
+## Brama zatwierdzania
 
-Vocabulary: the **released SHA** is the commit currently serving production (read
-it off `/api/health` — see [architecture.md](architecture.md) §Health & deploy
-attestation). A **staging/preview deployment** is any auto-built Preview (from
-`main` or a PR). A **release** is a merge of `main → production`, which builds
-Production against production env vars.
+Gałęzie przechodzą przez `feature → staging → main`. Nie ma gałęzi
+`production`. Na `staging` wymagane są zielone `check`, `smoke` i `e2e`;
+promocja `staging → main` wymaga również `ai-review` i aktualnej akceptacji
+właściciela. Rulesety `protect-main-history` i `require-gates` blokują obejścia,
+usunięcia oraz force-push. Nowy push unieważnia wcześniejszą akceptację.
 
-## a. One-time setup: the topology and the two rulesets
+Agent może przygotować PR i wykonać merge dopiero po akceptacji właściciela
+oraz czterech zielonych bramkach. Akceptacja nie może być zastąpiona oceną
+samego agenta. Pełne rozstrzygnięcia są w
+[owner-rulings.md](owner-rulings.md), a różnice względem upstreamu w
+[FOUNDATION.md](../FOUNDATION.md).
 
-Do this once per Vercel project + GitHub repo.
+## Obraz i wdrożenie
 
-1. **Vercel → the project → Settings → Git → Production Branch: `production`.**
-   From now on a push/merge to `main` builds a **Preview** (staging); only a
-   merge to `production` builds Production. Assign `main`'s Preview a stable URL
-   (Settings → Domains, or a `vercel alias`) so staging has a fixed address.
-2. **Create the `production` branch** off `main` and point Production Branch
-   Tracking at it (step 1). Delete any legacy `staging` branch — `main` is
-   staging now.
-3. **GitHub → Settings → Rules → Rulesets. Create `production-protection`**
-   targeting `production`: require a pull request, **1 required approval**, merge
-   method **Merge** only, required status checks **`check` / `smoke` / `e2e`**,
-   block force-pushes, restrict deletions, and an **empty
-   bypass list** (no role, not even Admin, merges past it).
-4. **Create `main-gates`** targeting `main`: require a pull request, **0 required
-   approvals**, the same three required status checks **plus `ai-review`** (the
-   fail-closed doctrine review, added 2026-07-26) **and "require branches to
-   be up to date before merging"** (the concurrent-change / F2 guard), block
-   force-pushes, restrict deletions, empty bypass list.
-5. **Identity split.** Confirm the agent account (`chomamateusz-agent`) is a
-   collaborator with **Write, never Admin**, and that no owner gh session / PAT
-   lives on the agent machine. Write-not-Admin is what stops the agent editing or
-   deleting either ruleset; the empty bypass list is what stops anyone else.
-6. **Verify nothing but a `production` merge deploys Production.** Merge a trivial
-   PR to `main`, wait for the deploy, and confirm in **Deployments** that the new
-   build is tagged *Preview* (not *Production*) and that the production
-   `/api/health` SHA is unchanged. If a `main` merge lands on Production, the
-   Production Branch was not saved — repeat step 1.
+1. Odczytaj SHA obecnego wydania z `/api/health`. Porównaj zmianę z wersją
+   przeznaczoną do wydania, sprawdź migracje i aktualność niezależnych kopii.
+   Przed zmianą schematu przygotuj sprawdzalny punkt odtworzenia bazy.
+2. Zatwierdź i scal PR do `main` przez powyższą bramę.
+3. Workflow `release-image` publikuje obrazy aplikacji i backupu do GHCR pod
+   tagami `main`. Zapisz SHA źródła i digests z jego wyniku.
+4. Uprawniony operator utrzymuje wdrożenie i mechanizm pobierania zatwierdzonych
+   digestów zgodnie z prywatnym runbookiem infrastruktury. Tam znajdują się
+   manifesty, konfiguracja pull-based rolloutów, harmonogram i zakres RBAC.
+   Ten publiczny runbook nie przyznaje agentowi dostępu do produkcji;
+   sekrety pozostają poza repozytorium i obrazem.
+5. Sprawdź rollout, gotowość, `/api/health` i zgodność `sha` z wydanym commitem.
+   Uruchom `post-deploy-smoke` z `expected_sha` równym pełnemu SHA źródła obrazu.
+   Zweryfikuj logowanie, podgląd i pobieranie dokumentów; jeśli włączone są
+   pieczęć lub poczta, sprawdź również ich działanie.
 
-## b. The release ritual (every production release)
+Kontener domyślnie wykonuje migracje przed startem; `RUN_MIGRATIONS=false`
+wyłącza ten krok. Migracje nie zastępują osobnej inicjalizacji pierwszego
+konta i powiązania domeny z tenantem.
 
-Decided by the **owner**, from a device the agent does not control. Opening
-the PR and executing the merge may be delegated to an agent; **the approval
-may not.**
+## Zdalny smoke
 
-1. **Open the release PR `main → production`** (agent or owner). Its diff *is* the
-   diff since the released SHA.
-2. **Review that diff — this is the seam defense.** Read the released SHA off
-   production `/api/health`, confirm the PR's base is that commit, and read the
-   whole diff. This review is the only defense at the irreducible seam (the
-   merge triggers a production build that runs with production secrets) and it
-   runs **before** the merge/build by construction — do not approve because the
-   gates are green. Gates prove the code *runs*; the diff review proves it is
-   *the code you meant to ship*.
-3. **Confirm the three required checks on `production` are green on the PR**
-   (`check`, `smoke`, `e2e`; `ai-review` gates `main`, not this
-   PR). The `production-protection` ruleset already blocks the
-   merge until they pass; a check that "could not run" is red, not mergeable.
-4. **If the diff includes a migration, take a Neon snapshot / PITR point first.**
-   A constraint-adding or destructive migration can abort mid-`ALTER` against real
-   data (see [architecture.md](architecture.md) §Constraint-adding migrations).
-   Take a Neon branch-from-timestamp restore point on the `production` branch and
-   note it, so a bad migration is a one-command rollback, not an incident.
-5. **Approve and merge the PR.** The approval is the release gate (the agent
-   cannot self-approve its own PR, and no other identity can approve). Merging to
-   `production` triggers the Production build against production env vars.
-6. **Verify the deploy SHA attestation.** Confirm production `/api/health`
-   reports the merged commit's `sha`. The `post-deploy-smoke` workflow performs
-   the same check automatically with `EXPECTED_SHA` set to that commit, then
-   runs a real-browser password login probe against production.
+Workflow [post-deploy-smoke](../.github/workflows/post-deploy-smoke.yml)
+działa codziennie o `07:17 UTC` i na ręczne `workflow_dispatch`, zawsze dla
+`https://docu-signer.coderoad.pl`.
 
-**Rollback** is a release in reverse: open and merge a PR that reverts
-`production` to the previous known-good SHA (or `git revert` the offending
-commit), through the same approval gate. A migration in the rolled-back release
-is undone via the Neon PITR point taken in step 4, not by shipping older code —
-code rollback and schema rollback are separate (old code against a new schema can
-still break).
+- `expected_sha` jest opcjonalny. Podany pełny SHA musi należeć do `origin/main`,
+  a zdrowie produkcji musi potwierdzić dokładnie ten commit.
+- Pusty `expected_sha` pomija porównanie SHA, ale nie kontrolę zdrowia,
+  nagłówków i publicznej, niezalogowanej powierzchni.
+- `SMOKE_EMAIL` i `SMOKE_PASSWORD` włączają pełny przebieg z kontem canary
+  oraz próbę logowania w Chromium. Bez nich workflow jawnie ostrzega, że
+  logowanie przeglądarkowe nie zostało sprawdzone.
+- `SMOKE_TENANT` wybiera tenant canary, a `SMOKE_TOTP_SECRET` obsługuje 2FA
+  w próbie przeglądarkowej, jeśli konto jej wymaga.
 
-## c. The five standing controls — checklist and WHY
+Codzienny przebieg bez SHA nie jest dowodem wdrożenia konkretnego wydania.
+Takim dowodem jest zgodność SHA w przebiegu z jawnie podanym `expected_sha`.
 
-Each is a property of the environment, not a rule an agent is asked to remember.
+## Rollback i odtworzenie
 
-1. **Owner-approved PR is the only path to production.** Production Branch
-   Tracking points at `production`, guarded by the `production-protection`
-   ruleset (PR + 1 approval, empty bypass, three required checks). *WHY:* agents
-   have full `main` freedom by design; the wall is that the merge which triggers a
-   production build needs an approval the agent cannot supply — GitHub forbids
-   self-approval, the agent is Write-not-Admin so it cannot edit the ruleset, and
-   an owner SSH key can push a ref but cannot approve a PR or edit a rule via the
-   API. The review lands **before** the secret-exposed build, which is the whole
-   point.
-2. **Zero platform-CLI sessions on agent machines + Bash-hook ban.** No
-   `vercel`/`neonctl`/cloud-CLI login persists on any machine an agent drives, and
-   the agent harness's Bash hook denies launching them. *WHY:* a logged-in CLI is
-   a standing credential to production infra; a blocked command is enforcement, a
-   documented "please don't" is not.
-3. **All production env vars marked Sensitive (write-only).** In Vercel's env UI,
-   every production variable is set Sensitive so its value cannot be read back,
-   only overwritten. *WHY:* limits blast radius if a session or export is
-   compromised — secrets are entered once by a human and never re-exfiltrated
-   through the dashboard/CLI read path. (The build itself still *sees* them —
-   §Environments "irreducible residue"; this control bounds the read path, not the
-   build.)
-4. **Passkey / 2FA on the Vercel login; sessions only on owner devices.** *WHY:*
-   the login is the single gate to the secret store; phishing-resistant auth on it
-   is the account-takeover defense.
-5. **Platform-independent DR.** Maintain an externally owned recovery package
-   and Neon PITR. *WHY:* a total-platform loss must be recoverable independently
-   of the application repository and Neon's own retention.
+Uprawniony operator przywraca poprzedni sprawdzony digest zgodnie z prywatnym
+runbookiem infrastruktury. Przed ręcznym rollbackiem trzeba zatrzymać automatyczne
+rollouty, aby nie zastosowały ponownie bieżącego obrazu. Limity oczekiwania,
+obsługa nieudanego digestu i wznowienie automatyzacji są częścią tego prywatnego
+runbooka. Samo ustawienie poprzedniego obrazu nie potwierdza gotowości — sprawdź
+stan wdrożenia i logi. Starszy kod musi być zgodny z aktualnym schematem.
+Cofnięcie schematu lub danych jest osobną operacją odtworzenia z kopii, nie
+skutkiem uruchomienia starszego kontenera. Zmiany w repozytorium przechodzą
+przez tę samą bramę akceptacji.
 
-Operating-hygiene context for these lives in
-[../README.md](../README.md) §Operating hygiene for agent-driven repos.
-
-## d. What agents may do
-
-**Everything up to the owner's approval — never past it.** In this fork a
-merge to `main` IS the production release, so the four green checks alone
-never authorize one. Agents (acting as `chomamateusz-agent`) branch, open
-PRs, dispatch workflows, and drive preview deployments freely — that is the
-whole development environment. An agent may execute the merge
-(`gh pr merge --merge`) **only after the owner's approving review** stands
-next to the four green checks (the `require-gates` ruleset enforces both,
-with no bypass); it cannot approve a PR (no self-approval), cannot lift the
-rulesets past the owner's admin controls, and holds no platform-CLI session.
-The approval — the release decision — is the owner's, from a device the
-agent does not control, always (2026-08-15 rulings in owner-rulings.md).
+Kopie nocne obejmują Restic S3 oraz Google Drive ZIP. Sprawdź ich świeżość
+i sumy kontrolne zgodnie z [runbookiem backupu](backup.md), a po rollbacku
+ponownie sprawdź SHA, smoke i operacje na plikach. Nie przywracaj zapisów przed
+potwierdzeniem integralności bazy oraz obiektów S3.

@@ -15,8 +15,7 @@ paying tenant — whichever comes first)
 
 - Rollback doctrine and migrate-vs-deploy ordering.
 - Alerting, uptime targets, SLOs; runbooks and incident severity ladder.
-- Self-host operations: backup cadence, upgrade contract, Vercel/Docker parity
-  matrix.
+- Self-host operations: backup cadence and upgrade contract for k3s.
 - DB performance doctrine: indexing rules, slow-query surfacing.
 - Failure-mode matrix per external dependency; overload/backpressure stance.
 - Process lifecycle: SIGTERM drain; pg pool configuration — including
@@ -27,7 +26,7 @@ paying tenant — whichever comes first)
 enterprise customer questionnaire)
 
 - Threat model; supply chain (SBOM, dependency scanning).
-- Secrets and crypto handling cross-target (Vercel env vs compose env).
+- Secrets and crypto handling for Kubernetes and isolated local environments.
 - Session policy numbers (lifetimes, rotation); password policy and
   account-enumeration posture (R2-31 — registration/login currently reveal
   account existence through better-auth defaults).
@@ -66,13 +65,14 @@ enterprise customer questionnaire)
 
 ## Vendor-fact refresh (trigger: quarterly, or before relying on the fact)
 
-- Re-verify Vercel Queues availability and Neon restore windows against primary
-  sources; add "as of" dates beside every vendor limit cited in
-  jobs-research.md and architecture.md §backups.
+- Re-verify the configured PostgreSQL provider's restore windows and S3 backup
+  retention against primary sources and the private infrastructure repository;
+  add "as of" dates beside every vendor limit cited in jobs-research.md and
+  architecture.md §backups.
 
 ## Unlegislated demo decisions (trigger: the next edit touching each)
 
-- `maxDuration: 30` as the de-facto latency budget.
+- Node request and ingress timeout budgets on the self-hosted target.
 - Theme-mode / tenant-accent theming seam. (Visual-regression tooling role is
   now recorded under §Product platform.)
 - dist-freshness cross-reference; coverage-ratchet ownership.
@@ -89,9 +89,9 @@ enterprise customer questionnaire)
 - Archive-access denial is `tenant_not_found`, byte-identical to a stranger's —
   deliberate existence-hiding, recorded so nobody "fixes" it to `forbidden`
   (S2 verification).
-- Post-deploy production smoke automation is external to this repository.
-  `smoke:remote` remains the verification primitive and requires caller-supplied
-  `BASE_URL` and `EXPECTED_SHA`.
+- Production smoke runs through `post-deploy-smoke` daily and on dispatch.
+  `smoke:remote` requires `BASE_URL`; `EXPECTED_SHA` is optional and enables
+  exact release attestation when supplied.
 
 ## Optional second reviewer (shipped 2026-07-26)
 
@@ -107,9 +107,8 @@ enterprise customer questionnaire)
 Tracked in the DECIDE queue: B5 (agent operating envelope), C1 (transactions
 doctrine on neon-http), C3 (invariant placement), and F2 (concurrent-change
 protocol); plus the provider/secret choices blocking
-A1-S4 (magic-link email provider, social OAuth credentials) and A1-S5
-(`VERCEL_TOKEN` for US-020 — the adapter is built and offline-tested; the token
-is what remains, and only the live verification depends on it).
+A1-S4 (magic-link email provider, social OAuth credentials). The former
+Vercel domain-provisioning credential requirement is retired with that target.
 **F1 (AI-reviewer gate) is decided and built** — the
 fail-closed `ai-review` workflow ships with `CLAUDE_CODE_OAUTH_TOKEN_1`; see
 [../README.md](../README.md) §Operating hygiene for agent-driven repos.

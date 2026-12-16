@@ -16,14 +16,14 @@ is the only place framework and vendor SDKs live.
 
 - `core/domain`, `core/server` ports, `core/contract` — the interfaces it
   implements.
-- Infrastructure libraries: `drizzle`, `pg`, `better-auth`, `@vercel/*`,
-  `@neondatabase/*` (these vendors are permitted **only** here and in the
-  platform entry `api/index.ts`).
+- Infrastructure libraries: `drizzle`, `pg`, `better-auth`, `@aws-sdk/*` and
+  `@neondatabase/*`. Vendor SDKs are confined to adapters; the boundary also
+  continues to reject `@vercel/*` outside this layer.
 - Never `apps/**`. Never `core/client`.
-- Repositories must not use `db.transaction` — production runs the
-  `neon-http` driver, which has no transaction support (a transactional
-  repository 500s only in production; incident 2026-08-07, pad sessions).
-  Enforce multi-statement invariants with constraints/unique indexes.
+- Repositories must not use `db.transaction`: although production now uses
+  `node-postgres` with PostgreSQL 17, the supported `neon-http`
+  driver has no transaction support. Enforce multi-statement invariants with
+  constraints/unique indexes.
 
 ## What may import it
 
@@ -33,10 +33,9 @@ is the only place framework and vendor SDKs live.
   read-only `document verify-seal` command constructs the PDF verification
   adapter; and
   `adapters/db/migrate.ts`, `adapters/db/seed.ts`,
-  `adapters/db/seed-deploy.ts`, `scripts/backup.ts`, and
-  `scripts/migrate-blobs-to-s3.ts` are sanctioned standalone composition points
-  outside the server root. Backup runs from the
-  private `docu-signer--backup` repo's cron without the server. Seed needs the
+  `adapters/db/seed-deploy.ts` and `scripts/backup.ts` are sanctioned standalone composition points
+  outside the server root. Backup runs as a standalone job without the server;
+  its deployment manifests are maintained in the private infrastructure repository. Seed needs the
   real auth and database adapters to hash
   credentials and persist bootstrap data, just as migrate needs the real database
   adapter.

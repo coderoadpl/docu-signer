@@ -47,15 +47,17 @@ never carries silent gaps.
   against a real database and drives health → sign-in → documents through the
   CLI, asserting taxonomy exit codes. Static-green is not done; the app must
   actually run.
-- **The Vercel deploy target is built** with serverless functions and Neon.
-  The deploy seed binds the configured host to the fixed `default` tenant; this
-  fork ships no tenant-domain provisioning surface. **Vendor packages are contained**: `@vercel/*` and
-  `@neondatabase/*` may be imported only inside `adapters/` and platform entry
-  files (lint-enforced). This is dependency containment, not a ban on the
-  vendor's *name* — the bare platform-detection string `VERCEL` is legitimately
-  read in `apps/server/src/env.ts` and `core/server/config.ts` to select
-  behavior, and that is fine; what must not leak into core is the coupling to a
-  vendor SDK.
+- **Self-hosted Node on Kubernetes, S3-compatible object storage, and PostgreSQL 17**
+  is the production deploy target (`Dockerfile`, `apps/server/src/entry.node.ts`,
+  `DB_DRIVER=node-postgres`, `STORAGE_DRIVER=s3`); production manifests and secrets
+  are maintained in a separate private infrastructure repository. Vercel hosting,
+  Vercel Blob, and `VERCEL*` env reads are retired. The deploy seed binds the configured host to the fixed
+  `default` tenant; this fork ships no tenant-domain provisioning surface.
+  **Vendor packages are contained**: `@vercel/*` and `@neondatabase/*` may be
+  imported only inside `adapters/` (lint-enforced by
+  `vercel-and-neon-only-in-adapters`, with no platform-entry exception; `@vercel/blob`
+  is uninstalled and the rule stays armed so retired vendor SDKs cannot creep back
+  into `core/` or `apps/`).
 
 ## Layers
 
@@ -84,14 +86,13 @@ Dependency rules (enforced):
   CLI's `cliCtx`; the CLI's read-only `document verify-seal` command constructs
   the PDF seal verification adapter; the standalone DB/ops entrypoints
   `adapters/db/migrate.ts`, `adapters/db/seed.ts`,
-  `adapters/db/seed-deploy.ts`, `scripts/backup.ts`, and
-  `scripts/migrate-blobs-to-s3.ts` are also sanctioned composition points
-  outside the server root. Backup runs from the private
-  `docu-signer--backup` repo's cron without the server. Seed needs the real
+  `adapters/db/seed-deploy.ts`, and `scripts/backup.ts` are also sanctioned
+  composition points outside the server root. `scripts/backup.ts` runs as a
+  standalone backup job without the server. Seed needs the real
   auth and database adapters to hash credentials
   and persist bootstrap data, just as migrate needs the real database adapter.
 - `@vercel/*` and `@neondatabase/*` are importable only inside `adapters/`
-  (and the platform entry `api/index.ts`). The S3 SDK is allowed only in
+  (no platform-entry exception). The S3 SDK is allowed only in
   `adapters/storage` (`s3-sdk-only-in-adapters-storage`).
 - No `any`, no `as` (except `as const`), zod-parse at every boundary.
 
@@ -776,11 +777,9 @@ is the tenant cascade above plus account anonymisation: erasing a global account
 removes credentials at the provider (foundation tables never FK provider tables),
 and any owned-email snapshot held in member rows is tombstoned in place, not left
 as PII. Until the trigger fires this is a documented use-case shape, not shipped
-code — the demo carries no real personal data. The same trigger activates the
-preview/staging data doctrine in §Environments (Vercel target): replace this
-fork's shared Preview store with a scrubbed/seed-only isolated store, account for
-that store in erasure, and keep non-production deployments behind access
-protection.
+code — the demo carries no real personal data. If a non-production deployed
+environment is ever added again, keep it on a scrubbed/seed-only isolated store,
+account for that store in erasure, and keep it behind access protection.
 
 **Retention** (NORMATIVE NOW) is a sink setting, not code: the application stores
 no logs or traces itself and configures no app-side retention — telemetry leaves
@@ -790,13 +789,14 @@ there, nothing to enforce in the repo. Operational data (jobs/outbox,
 processed-events) gets a per-table prune job only when volume demands it
 (§Background jobs and webhooks).
 
-**Backups** (NORMATIVE NOW): on Vercel/Neon, disaster recovery is Neon instant
-restore (branch-from-timestamp); the Free tier's **6-hour** restore window is adequate
-for the demo but explicitly
-insufficient for production personal data — a longer window (Launch ≈ 1 day, Scale
-up to 30 days) is a paid-plan flip made when the GDPR trigger fires. Self-host
-owns its own cadence; the foundation prescribes the mechanism (Postgres base
-backups / `pg_dump`), not a schedule.
+**Backups** (NORMATIVE NOW): disaster recovery uses independent nightly backup
+jobs: `pg_dump` + S3 object snapshots into Restic, and the standalone
+`scripts/backup.ts` writing a self-contained ZIP with `database.sql`, blobs,
+`SHA256SUMS` and `INDEX.txt` to Google Drive. CronJobs, schedules and operator
+configuration live in the private infrastructure repository; see
+[backup.md](backup.md) for the application-side format and restore checks. The
+upstream Neon instant-restore guidance remains historical reference for
+`neon-http` deployments.
 
 **OUT OF SCOPE** — audit trail (trigger: a specific compliance or contractual
 requirement). There is no append-only audit log at the foundation level. Wide
@@ -967,7 +967,7 @@ advised.
 offer the same transaction primitive, so an idiom that is atomic on one and torn
 on the other is a trap:
 
-| idiom | `node-postgres` (self-host/dev) | `neon-http` (Vercel) |
+| idiom | `node-postgres` (self-host/dev) | `neon-http` (HTTP/serverless) |
 |---|---|---|
 | single-statement CTE / one `execute` | atomic (one statement is always its own transaction) | **atomic** (one HTTP request = one implicit transaction) |
 | `db.batch([...])` (array of statements) | atomic (wrapped in one `BEGIN/COMMIT`) | **atomic** (Neon runs the array in one HTTP request/transaction) |
@@ -1041,12 +1041,11 @@ forget and any opt-in is a visible, local exception.
   the same `respond()` and inherit `no-store`, so a transient failure can never be
   pinned at the edge. The rule lives at that one seam and is pinned by a `smoke`
   assertion on a live API response.
-- **Static SPA assets — two rules.** Vite content-hashes bundles, so
-  `/assets/(.*)` gets `Cache-Control: public, max-age=31536000, immutable` (via the
-  `vercel.json` headers block) while `index.html` keeps the platform's
-  revalidate-always default so a new deploy is picked up immediately. Self-host
-  parity: the Node `serveStatic` path sets the same two headers, so both
-  targets behave identically from one commit.
+- **Static SPA assets — two rules.** Vite content-hashes bundles, so the Node
+  `serveStatic` middleware in `apps/server/src/entry.node.ts` serves
+  `/assets/*` with `Cache-Control: public, max-age=31536000, immutable` and
+  `index.html` with `Cache-Control: public, max-age=0, must-revalidate` so a
+  new deploy is picked up immediately.
 - **No `ETag`/`Last-Modified`/304 on the JSON API.** HTTP revalidation would
   duplicate the only client read cache — TanStack Query, governed by
   `staleTime`/`gcTime` (see [server-state.md](server-state.md)) — so the two
@@ -1057,19 +1056,16 @@ forget and any opt-in is a visible, local exception.
 (`/api/public/*`) opts into caching through ONE shared helper — `publicCacheControl`
 in `core/contract/cache.ts` — emitting
 `Cache-Control: public, max-age=0, s-maxage=<n>, stale-while-revalidate=<n>` (the
-browser always revalidates, Vercel's Edge Network caches for `s-maxage` and serves
-stale-while-revalidate). No call site hand-writes a `Cache-Control` string; a
-config-regression probe (`config-regression/public-surface.test.ts`) asserts the
+browser always revalidates; any shared cache or CDN in front of the origin caches
+for `s-maxage` and serves stale-while-revalidate). No call site hand-writes a
+`Cache-Control` string; a config-regression probe
+(`config-regression/public-surface.test.ts`) asserts the
 `s-maxage`/`stale-while-revalidate` tokens appear in that one helper alone. The
 helper is applied at the same `respond()` seam as the `no-store` default, which
 pins **errors to `no-store` regardless of the argument**, so a transient public
-failure can never be cached at the edge. One platform truth the attestation must
-respect: Vercel's CDN **consumes** `s-maxage`/`stale-while-revalidate` at the edge
-and strips them from the client-visible header, so behind Vercel the observable
-remainder is `public, max-age=0` — `smoke:remote` therefore asserts that remainder
-**plus** `x-vercel-cache: HIT`/`STALE` on a repeat request (proof the edge actually
-cached), while direct-to-origin smoke (local, docker) asserts the literal helper
-output.
+failure can never be cached. Direct-to-origin smoke (local and `smoke:remote`
+against the self-hosted Traefik origin) asserts the literal helper output on the
+response header.
 
 Busting is by **content-version in the URL**, not an edge purge: a content change
 is a new key, which is exactly the "cache keyed to tenant content version" that
@@ -1190,15 +1186,14 @@ also use the storage ports without booting the application.
   repository miss deletes that target and returns `not_found`; a thrown
   infrastructure failure still rejects for composition-edge normalization and is
   not transactionally compensated.
-- `STORAGE_DRIVER` selects `local-fs` (the default), `vercel-blob` or `s3`.
-  The S3 adapter requires a bucket, region and explicit credentials. A custom
-  endpoint and path-style addressing are optional for the application.
-  S3 uploads go through `POST /api/documents/:id/files/upload` on self-hosted
-  Node (up to 25 MiB); S3 needs no browser CORS or CSP exception. Vercel Blob
-  retains its existing direct-upload path.
+- `STORAGE_DRIVER` selects `local-fs` (the default) or `s3` (`vercel-blob` is
+  retired and removed). The S3 adapter requires a bucket, region and explicit
+  credentials; a custom endpoint and path-style addressing are optional. S3
+  uploads go through `POST /api/documents/:id/files/upload` on self-hosted Node
+  (up to 25 MiB) and require no browser CORS or CSP exception (`connect-src 'self'`).
 - `BackupStoragePort` lists paginated object inventories and exposes byte
-  streams for Vercel Blob and S3. Both drivers expose the same logical keys;
-  the [backup runbook](backup.md) describes how to copy and verify them.
+  streams for S3 (`adapters/storage/s3.ts`, consumed by `scripts/backup.ts`; see
+  the [backup runbook](backup.md)).
 
 **EmailPort** — transactional mail. **BUILT** (US-026, A1 sub-package 4; see
 [ADR-0007](decisions/0007-email-port-and-magic-link-transport.md) for the shape
@@ -1253,28 +1248,33 @@ all app-domain, decided per product.
 
 ## Deployment
 
-Vercel is the packaged target: `vercel.json` and `api/index.ts` provide the
-serverless entry and Neon uses `DB_DRIVER=neon-http`. The deploy seed binds
-`APP_BASE_DOMAIN` to the fixed `default` tenant. The Node entry and node-postgres
-driver remain the local/runtime escape hatch. The required CI set is `check`,
-`smoke`, and `e2e`; `visual` is
-advisory and `ai-review` is separately secret-gated.
+Self-hosted Node packaged as a `linux/amd64` container (`Dockerfile`,
+`apps/server/src/entry.node.ts`, `DB_DRIVER=node-postgres`, `STORAGE_DRIVER=s3`)
+on Kubernetes with S3-compatible object storage and PostgreSQL 17 is the
+production target. Vercel hosting (`vercel.json`, `api/index.ts`) and Vercel Blob
+are retired and removed; `DB_DRIVER=neon-http` remains available in `adapters/db/`.
+The deploy seed binds `APP_BASE_DOMAIN` to the fixed `default` tenant. On merges
+to `main`, `.github/workflows/release-image.yml` builds and publishes immutable
+application and backup image digests to GHCR. Production Kubernetes manifests,
+secrets, backup CronJobs and pull-based rollout automation are maintained in the
+separate private `coderoadpl/docu-signer--backup` infrastructure repository, not
+in this public application repository. See [deploy-promotion.md](deploy-promotion.md)
+for the release gate and attestation. The required CI set on `main` is `check`,
+`smoke`, `e2e`, and `ai-review`; `visual` is advisory.
 
-Vercel is invocation-only: no resident process, so no queue workers,
-schedulers, websockets or long-running jobs. A product that needs a resident
-process must supply and verify its own long-lived Node packaging.
+## Environments (historical upstream Vercel model)
 
-## Environments (Vercel target)
-
-> **Fork caveat (docu-signer, updated 2026-08-15).** Everything below about
-> the two rulesets and the `production` branch describes the **upstream**
-> wall. This fork armed its own wall on `main` on 2026-08-15:
-> `protect-main-history` (no deletion, no force-push, no bypass) and
-> `require-gates` (PR + one approving owner review + required
-> `check`/`smoke`/`e2e`/`ai-review`, merge commits only, no bypass) — see
-> FOUNDATION.md. There is no `production` branch here; production deploys
-> from `main`, so the owner review on every PR into `main` IS the promotion
-> gate. The section is kept as the pattern this wall adapts.
+> **Fork status (docu-signer, updated 2026-12-16).** The Vercel four-environment
+> topology, `production` branch, shared Vercel Preview/Blob notes, and
+> `vercel env pull` controls below are **historical upstream reference — retired
+> in this fork**. Production here runs on self-hosted Kubernetes with
+> S3-compatible object storage and PostgreSQL 17; deployment configuration lives
+> in the private infrastructure repository, with `staging → main` gated by
+> `protect-main-history` and `require-gates` (PR + one approving owner review +
+> `check`/`smoke`/`e2e`/`ai-review`, merge commits only, no bypass) and
+> owner-managed Kubernetes `Secret`s applied from 1Password. See
+> [FOUNDATION.md](../FOUNDATION.md) and [deploy-promotion.md](deploy-promotion.md)
+> for the live release flow.
 
 Four environments, mapped onto Vercel's native model
 ([ADR-0003](decisions/0003-vercel-environments.md)), under one hard security
@@ -1345,9 +1345,8 @@ is [deploy-promotion.md](deploy-promotion.md).
 | Preview | every PR → auto Preview deployment | Shared deployed Neon database | per-PR URL |
 | Development | local | Docker Postgres (or a Neon `dev` branch) | `*.localhost` |
 
-Production, Staging, and Preview also share one Vercel Blob store. The fork
-configures no per-preview Neon branch or Blob store; Vercel supplies the shared
-`DATABASE_URL` and `BLOB_READ_WRITE_TOKEN` consumed by the application.
+In the retired Vercel setup, Production, Staging, and Preview shared one Neon
+database and one Blob store with no per-preview branch databases.
 
 **Preview + staging ARE the development environment** — there is no separate
 deployed dev environment. Per-PR previews are where a change is exercised in a
@@ -1533,17 +1532,18 @@ be safe to run repeatedly without corrupting the tenant it touches:
 - **Credentials via CI secrets; forks override the defaults.** `SMOKE_EMAIL` /
   `SMOKE_PASSWORD` / `BASE_URL` come from repository secrets in
   CI, not the repo. The script's baked-in defaults are the local canary only; a
-  fork pointing at its own deployment **must** supply its own values, and the
-  `deployment_status` job is already fenced to the canonical repo.
+  fork pointing at its own deployment **must** supply its own values, and
+  `.github/workflows/post-deploy-smoke.yml` runs via `workflow_dispatch` (with an
+  optional full `expected_sha`) and a daily schedule against the canonical URL.
 
 ## Health & deploy attestation
 
 Health is split by the two questions an operator actually asks, and every health
 response carries a build attestation (release `version` + commit `sha`) so a
-smoke run can prove *which* deploy it verified. The `sha` is a vendor-neutral
-`APP_COMMIT_SHA`; the platform entry (`api/index.ts`) maps Vercel's
-`VERCEL_GIT_COMMIT_SHA` into it, so the vendor name stays contained to the one
-platform boundary (§Layers). Unset (local dev) it reports `unknown`.
+smoke run can prove *which* deploy it verified. The `sha` is the vendor-neutral
+`APP_COMMIT_SHA` baked into the container image by `Dockerfile`
+(`--build-arg APP_COMMIT_SHA=${GITHUB_SHA}`). Unset (local dev) it reports
+`unknown`.
 
 - **`/api/health/live` (liveness).** Always `200` as long as the process
   answers; **never touches the database**. Body: `{ status, version, sha }`. This
@@ -1585,8 +1585,8 @@ not let a query span tenants; on top of those, every tenant-scoped use-case runs
 a default-deny authorization predicate before it touches a repository
 (§Authorization). These three are the primary access control — everything
 below is defense-in-depth around them. Everything under NORMATIVE NOW is wired in
-the demo (`app.ts` `secureHeaders`/`bodyLimit`, `create-auth.ts` rate limiting,
-`vercel.json` headers). The `smoke` gate asserts the subset that shows up on a
+the server (`app.ts` `secureHeaders`/`bodyLimit`, `create-auth.ts` rate limiting,
+validated by `scripts/csp-lint.ts` inside `doc-lint`). The `smoke` gate asserts the subset that shows up on a
 live response header — `Cache-Control: no-store`, `X-Content-Type-Options:
 nosniff`, the CSP's `script-src 'self'` directive, the **absence** of any
 `Access-Control-Allow-Origin` on `/api/*` (the no-CORS half of the CSRF
@@ -1608,9 +1608,10 @@ live smoke assertion.
   on the foundation enforces from day one (the smoke gate exercises it before
   merge); when retrofitting an existing app, ship report-only for one deploy,
   then enforce. The `smoke` suite asserts the headers on a live response — the
-  mechanical hook that keeps this from being convention-only. On Vercel the
-  static SPA bypasses the function, so `vercel.json` carries the same headers
-  for non-`/api/` paths; the Hono middleware covers the API and self-host.
+  mechanical hook that keeps this from being convention-only, and `doc-lint`
+  validates the exact `app.ts` directive baseline via `scripts/csp-lint.ts`.
+  Because the self-hosted Node process serves both the API and the static SPA
+  (`entry.node.ts`), this single middleware covers every path.
 - **Cookie/session hardening.** Better Auth sets `HttpOnly`, `SameSite=Lax` and
   signs the session cookie by default; we own two knobs, already wired in
   `create-auth.ts`: `SECURE_COOKIES=true` is required in staging/prod (drives the
@@ -1634,38 +1635,40 @@ live smoke assertion.
   | No CORS middleware on authenticated `/api/*` | `app.ts` (no `cors()` mounted) | `smoke` asserts no `Access-Control-Allow-Origin` on `/api/*` |
   | Open `GET` CORS only on the public contract group | route-scoped helper (§Public surface) | added with the first public GET; authenticated `/api/*` stays uncovered |
 - **Auth rate limiting.** Better Auth's built-in limiter guards **only
-  `/api/auth/*`**; its default in-memory storage is useless on Vercel (every
-  invocation is a fresh isolate), so set `storage: "database"` to keep counters in
-  the Neon we already have — $0, no Redis. It is controlled by the
+  `/api/auth/*`** with `storage: "database"`, keeping counters in the Postgres
+  database we already have across restarts — $0, no Redis. It is controlled by the
   `AUTH_RATE_LIMIT` env flag, which **defaults to on** (including in dev); set
   `AUTH_RATE_LIMIT=off` to disable it locally. It does not protect mutation
   routes, which is why those stay gated by auth + tenant scope.
 - **Request body limits.** Mount Hono's `bodyLimit` on mutation routes (JSON
-  payloads are small — a ~64–100KB cap is a cheap DoS floor); Vercel's 4.5MB
-  serverless cap is a backstop, not policy.
-- **Secrets.** Secrets live only in Vercel's env store (§Environments), parsed
-  through `env.ts` so the process refuses to boot on invalid config. **Never a
+  payloads are capped at 100 KB; document file uploads via
+  `POST /api/documents/:id/files/upload` are capped at 25 MiB).
+- **Secrets.** Production secrets live in operator-managed Kubernetes `Secret`s
+  applied from 1Password outside agent reach, parsed through `env.ts` so the
+  process refuses to boot on invalid config. **Never a
   `VITE_`-prefixed secret** — Vite inlines `VITE_*` into the client bundle, so the
   prefix means public (today's only one, `VITE_SENTRY_DSN`, is a public DSN).
   `BETTER_AUTH_SECRET` is server-only and its `dev-only-secret…` default must be
   overridden with strong entropy outside local.
 - **Production env hardening** (NORMATIVE NOW). The env schema (`env.ts`) does
   not merely *document* the prod requirements above — it **refuses to boot** on
-  dev-only config once the process is deployed. "Deployed" is a heuristic that
-  needs no new flag: `VERCEL` is set (Vercel injects it), **or** `SECURE_COOKIES`
-  is on (a self-host prod turns it on). When deployed the schema rejects the
+  dev-only config once the process is deployed. "Deployed" is signalled by
+  `SECURE_COOKIES=true`, **or** by `NODE_ENV=production` (baked into the
+  container image) paired with either a non-local `APP_BASE_DOMAIN` or an
+  `https://` `APP_BASE_URL`. When deployed, the schema rejects the
   `dev-only-secret…` `BETTER_AUTH_SECRET` sentinel and rejects
-  `SECURE_COOKIES=false`; independently, `VERCEL` set forces
-  `DB_DRIVER=neon-http` (the wrong driver on Vercel is a boot-time refusal, not a
-  runtime surprise). Local dev and the `smoke`/`e2e` harnesses set neither
-  signal, so they are never subject to these rules.
+  `SECURE_COOKIES=false`; both supported `DB_DRIVER` values (`node-postgres` and
+  `neon-http`) remain accepted. Local dev, `smoke`/`e2e`, and localhost HTTP
+  container verification (`APP_BASE_DOMAIN=localhost`, `http://127.0.0.1:47100`)
+  do not trip the signal, so they are never subject to this refusal.
   — **TYPE**: n/a (the values are strings; the constraint is cross-field) ·
   **LINT**: n/a · **TEST**: `env.test.ts` unit-tests each refinement both ways —
-  the sentinel and `SECURE_COOKIES=false` pass in local dev and fail when
-  deployed, and `DB_DRIVER` passes as `neon-http` / fails as `node-postgres`
-  under `VERCEL` · **REVIEW+AI**: flag any new deploy-only requirement added as
-  prose-only instead of a schema refinement, and any widening of the "deployed"
-  heuristic that would catch local dev.
+  the sentinel and `SECURE_COOKIES=false` pass in local dev and localhost HTTP
+  container smoke, fail under `NODE_ENV=production` with a real domain or
+  `https://` URL, fail with the sentinel under `SECURE_COOKIES=true`, and accept
+  both `node-postgres` and `neon-http` · **REVIEW+AI**: flag any new
+  deploy-only requirement added as prose-only instead of a schema refinement,
+  and any widening of the "deployed" heuristic that would catch local dev.
 - **Dependency hygiene.** The lockfile is committed and validated by lock-lint in
   `check`. A production-only dependency audit at `--audit-level=high` runs in CI
   as an **advisory** (reported, non-blocking — audit's false-positive rate makes a hard
@@ -1701,8 +1704,8 @@ live smoke assertion.
   dedicated bounded `bodyLimit` + content-type allowlist on that route, streamed to
   object storage (§Storage and email ports), never buffered through the API.
 
-**OUT OF SCOPE:** WAF / bot-management / DDoS scrubbing (Vercel's edge covers
-L3/4), field-level encryption and PII-retention policy (product data model), GDPR
+**OUT OF SCOPE:** WAF / bot-management / DDoS scrubbing (handled at edge/network
+layer if needed), field-level encryption and PII-retention policy (product data model), GDPR
 export/erasure *mechanics* (§Data lifecycle), and pentest / SOC2 process.
 
 ## Background jobs and webhooks

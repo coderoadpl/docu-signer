@@ -144,7 +144,7 @@ try {
   const storageLocalPath = mkdtempSync(join(tmpdir(), 'smoke-storage-'));
   homes.push(webDistDir, storageLocalPath);
   // Minimal SPA shell so the server serves index.html — smoke asserts its
-  // revalidate-always cache header (Vercel parity) without a full web build.
+  // revalidate-always cache header without a full web build.
   writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><title>agentproofarch smoke</title>\n');
   server = await bootServer({
     port,

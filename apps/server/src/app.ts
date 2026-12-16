@@ -202,15 +202,13 @@ export const buildApp = (deps: AppDeps) => {
 
   // Security baseline (architecture §Security baseline). style-src allows
   // inline because emotion injects runtime <style> tags; scripts stay 'self'.
-  // On Vercel the static SPA bypasses this function — vercel.json carries the
-  // same headers for non-/api/ paths; this middleware covers API + self-host.
   app.use(
     '*',
     secureHeaders({
       contentSecurityPolicy: {
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        connectSrc: ["'self'", 'https://vercel.com'],
+        connectSrc: ["'self'"],
         imgSrc: ["'self'", 'data:'],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
@@ -219,9 +217,6 @@ export const buildApp = (deps: AppDeps) => {
       referrerPolicy: 'strict-origin-when-cross-origin',
     }),
   );
-  // JSON payloads are small; a 100KB cap is a cheap DoS floor under Vercel's
-  // 4.5MB platform backstop. The over-limit response stays an envelope so
-  // clients never see a non-JSON body from the API.
   const jsonBodyLimit = bodyLimit({
     maxSize: 100 * 1024,
     onError: () => respond(err(validation('Request body exceeds the 100KB limit'))),

@@ -18,10 +18,6 @@ const app = buildApp(deps);
 
 warnIfDistStale(env.WEB_DIST_DIR, process.cwd());
 
-// Same process serves the SPA build — one origin per tenant domain, no CORS.
-// Cache parity with the Vercel headers block (architecture §HTTP caching):
-// hashed assets are immutable; index.html carries Vercel's revalidate-always
-// default explicitly so a new deploy is picked up immediately on self-host too.
 const INDEX_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 app.use(
   '*',
@@ -49,10 +45,6 @@ const publicServer = serve({ fetch: app.fetch, port: env.PORT, hostname: '0.0.0.
   console.log(`agentproofarch listening on http://localhost:${info.port}`);
 });
 
-// Self-host control plane: the domain-check surface Caddy's on-demand TLS asks,
-// on its own port reachable only on the compose container network (never
-// published). Starts only when INTERNAL_PORT is set — dev/smoke/e2e/Vercel don't
-// set it, so this endpoint exists on the self-host target alone.
 const internalServer = env.INTERNAL_PORT === undefined
   ? undefined
   : serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: '0.0.0.0' }, (info) => {

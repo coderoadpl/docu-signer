@@ -105,14 +105,9 @@ describe('backup configuration', () => {
   const drive = { GOOGLE_SERVICE_ACCOUNT_JSON: '{}', GOOGLE_DRIVE_FOLDER_ID: 'backup-folder' };
   const directUrl = 'postgresql://backup:example@postgres.example.test/app';
 
-  it('continues to accept the original Blob and Neon configuration', () => {
-    const result = backupEnvSchema.parse({ ...drive, NEON_DATABASE_URL_UNPOOLED: directUrl, BLOB_READ_WRITE_TOKEN: 'blob-test' });
-    expect(result).toMatchObject({ BACKUP_STORAGE_DRIVER: 'vercel-blob', NEON_DATABASE_URL_UNPOOLED: directUrl });
-  });
-
-  it('accepts a neutral database URL and S3 without a Blob token or custom endpoint', () => {
+  it('defaults to S3 with a neutral database URL and no custom endpoint', () => {
     const result = backupEnvSchema.parse({
-      ...drive, BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3', S3_BUCKET: 'test-bucket',
+      ...drive, BACKUP_DATABASE_URL: directUrl, S3_BUCKET: 'test-bucket',
       S3_REGION: 'us-east-1', S3_ACCESS_KEY_ID: 'test-key', S3_SECRET_ACCESS_KEY: 'test-secret',
     });
     expect(result).toMatchObject({ BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3', S3_FORCE_PATH_STYLE: false });
@@ -124,7 +119,6 @@ describe('backup configuration', () => {
       BACKUP_DATABASE_URL: directUrl,
       NEON_DATABASE_URL_UNPOOLED: '',
       BACKUP_STORAGE_DRIVER: 's3',
-      BLOB_READ_WRITE_TOKEN: '',
       S3_BUCKET: 'test-bucket',
       S3_REGION: 'us-east-1',
       S3_ACCESS_KEY_ID: 'test-key',
@@ -137,14 +131,17 @@ describe('backup configuration', () => {
       ...drive,
       BACKUP_DATABASE_URL: '',
       NEON_DATABASE_URL_UNPOOLED: directUrl,
-      BLOB_READ_WRITE_TOKEN: 'blob-test',
+      S3_BUCKET: 'test-bucket', S3_REGION: 'us-east-1',
+      S3_ACCESS_KEY_ID: 'test-key', S3_SECRET_ACCESS_KEY: 'test-secret',
     });
-    expect(legacy).toMatchObject({ NEON_DATABASE_URL_UNPOOLED: directUrl, BACKUP_STORAGE_DRIVER: 'vercel-blob' });
+    expect(legacy).toMatchObject({ NEON_DATABASE_URL_UNPOOLED: directUrl, BACKUP_STORAGE_DRIVER: 's3' });
   });
 
   it('requires one database URL and the settings specific to the selected store', () => {
-    const blob = backupEnvSchema.safeParse(drive);
-    expect(blob.error?.issues.map((issue) => issue.path[0])).toEqual(['BACKUP_DATABASE_URL', 'BLOB_READ_WRITE_TOKEN']);
+    const missing = backupEnvSchema.safeParse(drive);
+    expect(missing.error?.issues.map((issue) => issue.path[0])).toEqual([
+      'BACKUP_DATABASE_URL', 'S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY',
+    ]);
     const s3 = backupEnvSchema.safeParse({ ...drive, BACKUP_DATABASE_URL: directUrl, BACKUP_STORAGE_DRIVER: 's3' });
     expect(s3.error?.issues.map((issue) => issue.path[0])).toEqual([
       'S3_BUCKET', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY',
