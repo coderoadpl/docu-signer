@@ -234,9 +234,8 @@ tests at the core layer.
 Production runs on self-hosted Kubernetes with S3-compatible object storage
 and PostgreSQL 17. Vercel hosting, Blob and Previews are retired.
 Deployment manifests, overlays, backup CronJobs and pull-based rollouts are
-maintained in the separate private `coderoadpl/docu-signer--backup`
-infrastructure repository. This public repository retains the generic application
-and backup container builds.
+maintained in the separate private infrastructure repository. This public
+repository retains the generic application and backup container builds.
 
 ## Dev notes
 

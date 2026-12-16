@@ -4,7 +4,7 @@ Produkcja <https://docu-signer.coderoad.pl> działa jako samodzielnie hostowany
 kontener Node na Kubernetes, z magazynem obiektów zgodnym z S3 i PostgreSQL 17.
 Obraz Node obsługuje API i SPA z jednego originu. Manifesty, overlaye,
 harmonogramy zadań oraz automatyzacja wdrożeń są utrzymywane w osobnym prywatnym
-repozytorium infrastruktury `coderoadpl/docu-signer--backup`; publiczne
+repozytorium infrastruktury; publiczne
 repozytorium aplikacji zawiera ogólne pliki budowania obrazów. Vercel hosting,
 Vercel Blob i Vercel Previews są wycofane; projekt i magazyn Blob są usunięte.
 Nie stanowią ścieżki rollbacku.

@@ -9,8 +9,8 @@ niezależne kopie:
   w obrazie `Dockerfile.backup` z klientem PG17, bez uruchamiania serwera aplikacji.
 
 Manifesty Kubernetes, CronJoby, harmonogramy, przypięte obrazy i konfiguracja
-operatora są utrzymywane w osobnym prywatnym repozytorium infrastruktury
-`coderoadpl/docu-signer--backup`. Ten publiczny runbook opisuje format kopii,
+operatora są utrzymywane w osobnym prywatnym repozytorium infrastruktury. Ten
+publiczny runbook opisuje format kopii,
 wymagane uprawnienia i kontrole odtworzenia. Vercel hosting, Vercel Blob
 i Previews są wycofane; projekt i magazyn Blob są usunięte.
 

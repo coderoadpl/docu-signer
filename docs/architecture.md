@@ -1257,7 +1257,7 @@ The deploy seed binds `APP_BASE_DOMAIN` to the fixed `default` tenant. On merges
 to `main`, `.github/workflows/release-image.yml` builds and publishes immutable
 application and backup image digests to GHCR. Production Kubernetes manifests,
 secrets, backup CronJobs and pull-based rollout automation are maintained in the
-separate private `coderoadpl/docu-signer--backup` infrastructure repository, not
+separate private infrastructure repository, not
 in this public application repository. See [deploy-promotion.md](deploy-promotion.md)
 for the release gate and attestation. The required CI set on `main` is `check`,
 `smoke`, `e2e`, and `ai-review`; `visual` is advisory.
