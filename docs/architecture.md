@@ -1653,18 +1653,22 @@ live smoke assertion.
 - **Production env hardening** (NORMATIVE NOW). The env schema (`env.ts`) does
   not merely *document* the prod requirements above — it **refuses to boot** on
   dev-only config once the process is deployed. "Deployed" is signalled by
-  `SECURE_COOKIES=true` (self-host production turns it on). When deployed, the
-  schema rejects the `dev-only-secret…` `BETTER_AUTH_SECRET` sentinel; both
-  supported `DB_DRIVER` values (`node-postgres` and `neon-http`) remain accepted.
-  Local dev and the `smoke`/`e2e` harnesses leave `SECURE_COOKIES=false`, so they
-  are never subject to this refusal.
+  `SECURE_COOKIES=true`, **or** by `NODE_ENV=production` (baked into the
+  container image) paired with either a non-local `APP_BASE_DOMAIN` or an
+  `https://` `APP_BASE_URL`. When deployed, the schema rejects the
+  `dev-only-secret…` `BETTER_AUTH_SECRET` sentinel and rejects
+  `SECURE_COOKIES=false`; both supported `DB_DRIVER` values (`node-postgres` and
+  `neon-http`) remain accepted. Local dev, `smoke`/`e2e`, and localhost HTTP
+  container verification (`APP_BASE_DOMAIN=localhost`, `http://127.0.0.1:47100`)
+  do not trip the signal, so they are never subject to this refusal.
   — **TYPE**: n/a (the values are strings; the constraint is cross-field) ·
-  **LINT**: n/a · **TEST**: `env.test.ts` unit-tests the refinement both ways —
-  the sentinel passes in local dev and fails when `SECURE_COOKIES=true`, and both
-  `node-postgres` and `neon-http` pass under deployed config · **REVIEW+AI**: flag
-  any new deploy-only requirement added as prose-only instead of a schema
-  refinement, and any widening of the "deployed" heuristic that would catch local
-  dev.
+  **LINT**: n/a · **TEST**: `env.test.ts` unit-tests each refinement both ways —
+  the sentinel and `SECURE_COOKIES=false` pass in local dev and localhost HTTP
+  container smoke, fail under `NODE_ENV=production` with a real domain or
+  `https://` URL, fail with the sentinel under `SECURE_COOKIES=true`, and accept
+  both `node-postgres` and `neon-http` · **REVIEW+AI**: flag any new
+  deploy-only requirement added as prose-only instead of a schema refinement,
+  and any widening of the "deployed" heuristic that would catch local dev.
 - **Dependency hygiene.** The lockfile is committed and validated by lock-lint in
   `check`. A production-only dependency audit at `--audit-level=high` runs in CI
   as an **advisory** (reported, non-blocking — audit's false-positive rate makes a hard

@@ -49,6 +49,16 @@ describe('server CSP baseline', () => {
     }
   });
 
+  it('rejects unexpected extra directives outside the baseline', () => {
+    const extra = parseHonoCsp(
+      policySource.replace(`frameAncestors: ["'none'"],`, `frameAncestors: ["'none'"], defaultSrc: ['*'],`),
+      'server',
+    );
+    expect(validateServerCsp(extra)).toEqual([
+      '[csp] unexpected directive "default-src" is outside the validated baseline.',
+    ]);
+  });
+
   it('rejects duplicate directives', () => {
     expect(() => parseHonoCsp(`secureHeaders({ contentSecurityPolicy: { imgSrc: [], 'img-src': [] } })`, 'server'))
       .toThrow('server declares "img-src" more than once');

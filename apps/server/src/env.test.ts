@@ -13,6 +13,7 @@ import { DEV_ONLY_SECRET, loadEnv, parseEnv } from './env.js';
 beforeEach(() => {
   vi.stubEnv('AUTH_RATE_LIMIT', undefined);
   vi.stubEnv('APP_BASE_URL', undefined);
+  vi.stubEnv('NODE_ENV', undefined);
   vi.stubEnv('SECURE_COOKIES', undefined);
 });
 
@@ -143,11 +144,51 @@ describe('production env hardening (B2)', () => {
       });
       expect(result.success).toBe(false);
     });
+
+    it('is refused in a production container targeting a real domain even when SECURE_COOKIES is omitted', () => {
+      const result = parseEnv({
+        NODE_ENV: 'production',
+        APP_BASE_DOMAIN: 'docu-signer.example.test',
+        BETTER_AUTH_SECRET: DEV_ONLY_SECRET,
+      });
+      expect(result.success).toBe(false);
+    });
   });
 
   describe('SECURE_COOKIES=false', () => {
     it('is allowed in local dev', () => {
       expect(parseEnv({ ...localDev(), SECURE_COOKIES: 'false' }).success).toBe(true);
+    });
+
+    it('is allowed in a local container smoke targeting localhost over HTTP', () => {
+      expect(
+        parseEnv({
+          NODE_ENV: 'production',
+          APP_BASE_DOMAIN: 'localhost',
+          APP_BASE_URL: 'http://127.0.0.1:47100',
+          BETTER_AUTH_SECRET: 'ci-container-verify-secret-0123456789',
+        }).success,
+      ).toBe(true);
+    });
+
+    it('is refused in a production container targeting a non-local domain', () => {
+      const result = parseEnv({
+        NODE_ENV: 'production',
+        APP_BASE_DOMAIN: 'docu-signer.example.test',
+        SECURE_COOKIES: 'false',
+        BETTER_AUTH_SECRET: 'a-real-production-secret-value',
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it('is refused in a production container with an HTTPS APP_BASE_URL', () => {
+      const result = parseEnv({
+        NODE_ENV: 'production',
+        APP_BASE_URL: 'https://docu-signer.example.test',
+        SECURE_COOKIES: 'false',
+        BETTER_AUTH_SECRET: 'a-real-production-secret-value',
+      });
+      expect(result.success).toBe(false);
     });
   });
 

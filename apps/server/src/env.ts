@@ -6,13 +6,30 @@ import { DEV_ONLY_SECRET, serverEnvSchema, validateS3Credentials, type ServerEnv
 
 export { DEV_ONLY_SECRET };
 
+const isLocalHost = (domain: string): boolean =>
+  domain === 'localhost' ||
+  domain.endsWith('.localhost') ||
+  domain === '127.0.0.1' ||
+  domain === '::1' ||
+  domain === '[::1]';
+
 const envSchema = serverEnvSchema.superRefine((data, ctx) => {
-  const deployed = data.SECURE_COOKIES;
+  const deployed =
+    data.SECURE_COOKIES ||
+    (data.NODE_ENV === 'production' &&
+      (!isLocalHost(data.APP_BASE_DOMAIN) || (data.APP_BASE_URL?.toLowerCase().startsWith('https://') ?? false)));
   if (deployed && data.BETTER_AUTH_SECRET === DEV_ONLY_SECRET) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['BETTER_AUTH_SECRET'],
       message: 'BETTER_AUTH_SECRET must be overridden with real entropy outside local dev',
+    });
+  }
+  if (deployed && !data.SECURE_COOKIES) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['SECURE_COOKIES'],
+      message: 'SECURE_COOKIES must be true outside local dev',
     });
   }
   if (data.STORAGE_DRIVER === 's3') validateS3Credentials(data, ctx);

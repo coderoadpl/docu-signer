@@ -31,7 +31,8 @@ the body disagree, this block wins.
   been deleted alongside Vercel hosting. `@vercel/*` and `@neondatabase/*`
   imports are restricted strictly to `adapters/` with **no platform-entry
   exception** (enforced by `vercel-and-neon-only-in-adapters` in
-  `.dependency-cruiser.cjs` and `eslint.config.js`). The server entry is
+  `.dependency-cruiser.cjs`, with the former `api/index.ts` boundary element
+  removed from `eslint.config.js`). The server entry is
   `apps/server/src/entry.node.ts`.
 - **Module resolution (§3.1, US-001 acceptance).** There are **no** tsconfig
   path aliases `@core/*`/`@adapters/*`. The repo uses Node **subpath imports**

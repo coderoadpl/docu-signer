@@ -95,6 +95,7 @@ export const serverEnvSchema = z.object({
   APP_BASE_DOMAIN: appBaseDomainField.default('localhost'),
   APP_BASE_URL: z.url().optional(),
   APP_COMMIT_SHA: z.string().optional(),
+  NODE_ENV: z.string().optional(),
   BETTER_AUTH_SECRET: z.string().min(16).default(DEV_ONLY_SECRET),
   SECURE_COOKIES: z
     .enum(['true', 'false'])

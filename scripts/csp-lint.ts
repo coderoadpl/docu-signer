@@ -69,13 +69,13 @@ export const parseHonoCsp = (source: string, label: string): CspPolicy => {
 };
 
 const REQUIRED_CSP: Readonly<Record<string, readonly string[]>> = {
-  "script-src": ["'self'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  "connect-src": ["'self'"],
-  "img-src": ["'self'", "data:"],
-  "object-src": ["'none'"],
-  "base-uri": ["'self'"],
-  "frame-ancestors": ["'none'"],
+  'script-src': ["'self'"],
+  'style-src': ["'self'", "'unsafe-inline'"],
+  'connect-src': ["'self'"],
+  'img-src': ["'self'", 'data:'],
+  'object-src': ["'none'"],
+  'base-uri': ["'self'"],
+  'frame-ancestors': ["'none'"],
 };
 
 export const validateServerCsp = (policy: CspPolicy): string[] => {
@@ -83,7 +83,12 @@ export const validateServerCsp = (policy: CspPolicy): string[] => {
   for (const [directive, sources] of Object.entries(REQUIRED_CSP)) {
     const actual = policy.get(directive);
     if (actual === undefined || actual.size !== sources.length || sources.some((source) => !actual.has(source))) {
-      problems.push(`[csp] directive "${directive}" must contain exactly: ${sources.join(" ")}.`);
+      problems.push(`[csp] directive "${directive}" must contain exactly: ${sources.join(' ')}.`);
+    }
+  }
+  for (const directive of policy.keys()) {
+    if (!Object.hasOwn(REQUIRED_CSP, directive)) {
+      problems.push(`[csp] unexpected directive "${directive}" is outside the validated baseline.`);
     }
   }
   return problems;
