@@ -65,7 +65,9 @@ each.
   Production releases still require the owner-approved promotion into `main`.
   The upstream `main → production` stage is collapsed into the review wall on
   `main`; this fork has no `production` branch. Container images are published
-  by `release-image` and deployed with the Kubernetes overlay.
+  by `release-image`; after a one-time overlay apply, `backoffice-1` pulls
+  their immutable `main` digests every three minutes via `docu-signer-autodeploy`,
+  with scoped get/patch RBAC, automatic image rollback and a failed-digest guard.
 - Remote production smoke runs daily at 07:17 UTC and by `workflow_dispatch`.
   An optional `expected_sha` enables exact deploy attestation; without it the
   health, headers and unauthenticated surface are still checked.

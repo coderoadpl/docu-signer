@@ -6,13 +6,14 @@ bazie to celowo niedziałająca wartość: sam render bazy nie może uruchomić
 przypadkowego wydania. Overlay `backoffice-1` przypina aktualny zweryfikowany
 digest w `overlays/backoffice-1/kustomization.yaml`; przed zastosowaniem
 `test-1` lub `staging-1` ustaw wybrany digest w sekcji `images` tego overlayu.
-Jeśli pakiet jest prywatny, klaster potrzebuje własnego `imagePullSecret`.
+Jeśli pakiet jest prywatny, klaster potrzebuje własnego `imagePullSecret`;
+automatyzacja poniżej wymaga publicznych pakietów GHCR (anonimowy pull).
 
 | Overlay | Dostęp | Dane |
 | --- | --- | --- |
 | `test-1` | Port-forward usługi `docu-signer`: `9471:80`; aplikacja pod `http://localhost:9471` | Osobna baza testowa na `postgres.postgres.svc.cluster.local:5432` oraz jednorazowy bucket `docu-signer-rehearsal` w SeaweedFS. Zastąpienie poda S3 usuwa obiekty testowe. |
 | `staging-1` | HTTPS przez Traefik i issuer `letsencrypt`; namespace `docu-signer` zakłada administrator klastra | Osobna baza i bucket S3, bez danych ani poświadczeń produkcyjnych. |
-| `backoffice-1` | HTTPS przez Traefik, issuer `letsencrypt-prod`, HSTS | OVH Web Cloud DB (PostgreSQL 17, port `35579`) i bucket `docu-signer--files`; nocny backup bazy i obiektów S3 w Restic oraz ZIP na Google Drive. |
+| `backoffice-1` | HTTPS przez Traefik, issuer `letsencrypt-prod`, HSTS | OVH Managed PG17 (port `35579`) i bucket `docu-signer--files`; nocny backup bazy i obiektów S3 w Restic oraz ZIP na Google Drive. |
 
 Każdy overlay wymaga sekretu `docu-signer-env` z `DATABASE_URL`,
 `BETTER_AUTH_SECRET`, `S3_ACCESS_KEY_ID` i `S3_SECRET_ACCESS_KEY`. Dla parytetu
@@ -64,3 +65,40 @@ z `docu-signer-backup-env`. Zewnętrzny watchdog świeżości obu zadań CronJob
 (`backup-watch` w repo `fleet`) monitoruje `backoffice-1` co 2 godziny i przy
 błędzie lub opóźnieniu > 26 h wysyła krytyczny alert przez `fleet-sms-relay`
 (Beeper + SMS przez AWS).
+
+## Automatyczne wdrożenia na backoffice-1
+
+Uprawniony operator instaluje automat jednorazowo:
+
+```bash
+kubectl apply -k deploy/k8s/overlays/backoffice-1
+```
+
+`CronJob/docu-signer-autodeploy` uruchamia krótki proces Node co trzy minuty;
+między przebiegami nie utrzymuje procesu ani rezerwacji RAM poda. Po akceptacji
+właściciela, zielonych `check`/`smoke`/`e2e`/`ai-review` i merge do `main`,
+`release-image` publikuje tagi `main` aplikacji i backupu. Automat odczytuje ich
+niezmienne digests z publicznego GHCR, przypina obraz kontenera `app` w
+`Deployment/docu-signer`, czeka na gotowość nowej generacji, a następnie
+aktualizuje tylko obraz `backup-gdrive` w `CronJob/docu-signer-backup-gdrive`.
+Nie wymaga kolejnych ręcznych wywołań `kubectl` ani tokenu GitHub.
+
+Dedykowany ServiceAccount ma wyłącznie `get` i `patch` tych dwóch nazwanych
+zasobów w namespace `docu-signer`; nie ma dostępu do Secretów, ConfigMap ani
+Podów przez API. Połączenie z API używa tokenu ServiceAccount i weryfikacji
+certyfikatu przez CA klastra. NetworkPolicy blokuje ingress i dopuszcza DNS,
+API klastra oraz publiczne HTTPS. Sam skrypt jest montowany z generowanej
+ConfigMap `docu-signer-autodeploy-script`, bez dodatkowego obrazu czy kontrolera.
+
+Błąd lub przekroczenie 180 s oczekiwania na rollout przywraca poprzedni obraz
+i zapisuje `docu-signer.coderoad.pl/failed-app-digest` na Deploymencie. Job kończy
+się błędem widocznym w historii; kolejne przebiegi pomijają ten sam wadliwy
+digest, aby nie restartować jedynej repliki co trzy minuty. Nowy digest umożliwia
+kolejną próbę. Automat nie czeka na gotowość przywróconego obrazu i nie cofa
+migracji ani danych — starszy obraz musi pozostać zgodny ze schematem.
+
+Po wdrożeniu sprawdź `/api/health`, zgodność SHA i zdalny smoke według
+[runbooka promocji](../../docs/deploy-promotion.md). Ręczny rollback zacznij od
+zawieszenia CronJobu (`spec.suspend: true`); inaczej następny przebieg ponownie
+przypnie bieżący `main`. Ponowne zastosowanie overlayu również przywraca digests
+zapisane w jego `images`; po odwieszeniu automat znów uzgodni je z `main`.

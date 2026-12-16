@@ -25,12 +25,15 @@ samego agenta. Pełne rozstrzygnięcia są w
    przeznaczoną do wydania, sprawdź migracje i aktualność niezależnych kopii.
    Przed zmianą schematu przygotuj sprawdzalny punkt odtworzenia bazy.
 2. Zatwierdź i scal PR do `main` przez powyższą bramę.
-3. Workflow `release-image` publikuje obraz do GHCR. Zapisz SHA źródła i digest
-   obrazu z jego wyniku. Budowanie obrazu nie jest jeszcze wdrożeniem produkcji.
-4. Przypnij zweryfikowany digest w `deploy/k8s/overlays/backoffice-1/kustomization.yaml`.
-   Zastosowanie manifestów produkcyjnych wykonuje uprawniony operator zgodnie
-   z [instrukcją Kubernetes](../deploy/k8s/README.md); ten runbook nie przyznaje
-   agentowi dostępu do produkcji. Sekrety pozostają poza repozytorium i obrazem.
+3. Workflow `release-image` publikuje obrazy aplikacji i backupu do GHCR pod
+   tagami `main`. Zapisz SHA źródła i digests z jego wyniku.
+4. Po jednorazowym `kubectl apply -k deploy/k8s/overlays/backoffice-1` przez
+   uprawnionego operatora CronJob `docu-signer-autodeploy` co trzy minuty
+   rozwiązuje tagi `main` do niezmiennych digestów i aktualizuje aplikację oraz
+   obraz zadania Google Drive. Kolejne zatwierdzone merge nie wymagają ręcznego
+   `kubectl`. RBAC ogranicza odczyt i patch do tych dwóch zasobów, bez dostępu
+   do Secretów. Ten runbook nie przyznaje agentowi dostępu do produkcji;
+   sekrety pozostają poza repozytorium i obrazem.
 5. Sprawdź rollout, gotowość, `/api/health` i zgodność `sha` z wydanym commitem.
    Uruchom `post-deploy-smoke` z `expected_sha` równym pełnemu SHA źródła obrazu.
    Zweryfikuj logowanie, podgląd i pobieranie dokumentów; jeśli włączone są
@@ -61,8 +64,15 @@ Takim dowodem jest zgodność SHA w przebiegu z jawnie podanym `expected_sha`.
 
 ## Rollback i odtworzenie
 
-Poprzedni sprawdzony digest obrazu pozostaje punktem wyjścia do cofnięcia kodu
-przez uprawnionego operatora. Starszy kod musi być zgodny z aktualnym schematem.
+CronJob czeka do 180 s na gotowość nowej generacji Deploymentu. Błąd lub timeout
+powoduje przywrócenie poprzedniego obrazu, zapis adnotacji
+`docu-signer.coderoad.pl/failed-app-digest` i błąd Jobu. Ten sam wadliwy digest
+nie jest ponawiany; nowy digest odblokowuje próbę. Przywrócenie obrazu nie jest
+potwierdzeniem gotowości rollbacku — sprawdź stan Deploymentu i logi Jobu.
+Poprzedni sprawdzony digest pozostaje też punktem wyjścia do ręcznego cofnięcia
+kodu przez uprawnionego operatora. Aby utrzymać ręczny rollback, najpierw zawieś
+`CronJob/docu-signer-autodeploy` (`spec.suspend: true`); inaczej kolejny przebieg
+ponownie zastosuje aktualny `main`. Starszy kod musi być zgodny z aktualnym schematem.
 Cofnięcie schematu lub danych jest osobną operacją odtworzenia z kopii, nie
 skutkiem uruchomienia starszego kontenera. Zmiany w repozytorium przechodzą
 przez tę samą bramę akceptacji.

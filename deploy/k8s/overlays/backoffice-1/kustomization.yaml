@@ -15,3 +15,9 @@ resources:
   - cronjob-backup-gdrive.yaml
   - networkpolicy-backup.yaml
   - networkpolicy-ovh-pg.yaml
+  - cronjob-autodeploy.yaml
+configMapGenerator:
+  - name: docu-signer-autodeploy-script
+    files: [autodeploy.mjs]
+generatorOptions:
+  disableNameSuffixHash: true
