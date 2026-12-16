@@ -1,0 +1,158 @@
+# Public contribution hygiene
+
+The public repository contains the product, its generic container build and reusable
+self-host documentation. Configuration, deployment manifests, overlays, addresses and
+instructions for a particular operator's hosted instance belong in a separate private
+infrastructure repository.
+
+## Checks and events
+
+Pull requests use `pull_request_target` for `opened`, `synchronize`, `reopened`,
+`ready_for_review` and `edited` events. The workflow definition comes from the default
+branch. The executed guard scripts, policy and prompt come from the pull request's
+base revision, explicitly checked out by SHA. These sources can differ for a
+non-default target. The workflow must be installed on the default branch, and
+compatible executable guard files must be present on every protected target before
+enforcement is enabled there. Head commits are fetched by SHA as inert Git objects,
+never checked out, installed, sourced or imported. The workflow has only
+`contents: read` and checkout disables credential persistence.
+
+The two required pull-request check names are:
+
+- `oss-hygiene-deterministic`: scans the net diff and additions of every commit
+  reachable from head but not base, plus all commit messages and the PR title and
+  body as real lines. Per-commit additions exclude occurrences already in the base
+  version of that path; merge additions must be new relative to every parent.
+  Identical path/text pairs are deduplicated. A value added and subsequently removed
+  still fails. Path rules run before content filters.
+- `oss-hygiene-ai`: independently evaluates readable, bounded parts of the same
+  change. Only explicit successful pass verdicts for every part make the final gate
+  green. Missing capacity, incomplete input, invalid output and missing verdicts fail
+  closed. This is separate from the general `ai-review` check.
+
+Every branch push runs deterministic coverage under `oss-hygiene-push-deterministic`.
+AI push runs use `oss-hygiene-push-ai`, so they cannot decide a required PR check on
+the same SHA. Push definitions come from the pushed revision and are informational,
+not a substitute for trusted PR enforcement. Existing push ranges start at the
+previous head; new branches start at the merge base with the default branch. Push
+ranges are never cancelled by a later push. PR runs cancel older runs of that PR.
+
+The AI push evaluation runs only in the project repository. When the exact pushed
+head already belongs to an open same-repository PR, the push AI gate exits with a
+fixed success message without a model call; that PR run covers it. Every `edited` PR
+event evaluates the change again, including base retargets and events with an empty
+changes object. No PR event can turn the required AI name green without successful
+explicit verdicts from all planned parts. The deterministic check also runs.
+
+Fork-owned PRs always run the deterministic scanner without private terms. They
+receive no model call and a red AI gate with a fixed message requiring a maintainer
+to import the contribution onto a branch of the repository, matching the general
+review gate's posture. Dependabot can also lack OAuth capacity and remain red.
+Never expose secrets to head code to get a green check.
+
+## Examples and local scans
+
+Use `example.com`, `example.org`, `example.net`, `example.test`, `localhost` and
+angle-bracket placeholders. Address examples use `192.0.2.0/24`, `198.51.100.0/24`,
+`203.0.113.0/24` or `2001:db8::/32`. A generic secret reference is
+`op://<vault>/<item>/<field>`. Generic home directories use `/home/user/` or
+`/Users/example/`. Product identity, public project metadata, legal information,
+public vendor documentation and synthetic product fixtures are allowed.
+
+Run from the repository root with Bun 1.3.6 or `pnpm exec tsx`:
+
+```sh
+pnpm exec tsx scripts/oss-hygiene.ts --diff origin/staging HEAD
+pnpm exec tsx scripts/oss-hygiene.ts --tree HEAD --json
+```
+
+`--pr-file <file>` accepts a JSON object with string `title` and string or null
+`body`. Only committed changes are scanned. Text output masks public evidence to its
+first four characters. Exit codes are 0 for no finding, 1 for findings and 2 for
+usage or internal failure. JSON output contains public findings, counts and skipped
+paths. CI also requires an explicit completion marker and counts, preceded by exact
+runtime-version verification and known-bad/known-good scanner canaries.
+
+UTF-8 text including embedded NULs and UTF-16 text with BOM or recognizable NUL
+patterns are scanned together with their raw printable byte runs, so a BOM cannot
+hide printable content. Other undecodable blobs fail with `unscanned-content` unless
+their extension is explicitly listed in policy. Allowed binary blobs still have
+printable ASCII and UTF-16LE runs of at least eight characters scanned. Lockfiles
+are recognized only at known basenames with a sibling manifest in the inspected
+tree. All detectors apply; IPv4 checks are limited to URL/host fields, and network
+hosts must belong to the registry allowlist, including Git/SSH transports and
+scp-style sources. Lockfile patches are included in AI input.
+
+## Exceptions and private patterns
+
+An exception must land **first in its own maintainer-reviewed change**, then the
+content change is evaluated against that approved base policy. Adding an exception
+and the consuming content in one contribution cannot unblock that contribution.
+Use a narrow `.github/oss-hygiene/policy.json` entry: `path` glob, `detector`, exact
+`value` or fully anchored `pattern`, and a mandatory `reason`. Explain why the value
+is reusable public product data, not an operator detail. Exceptions apply only to
+deterministic shapes, not AI policy. Policy literals also need approved coverage.
+Path rules map `glob` to a forbidden path with a `message`; the shipped list is
+empty. Globs support `*`, `?` and `**`.
+
+`OSS_HYGIENE_PRIVATE_TERMS` optionally supplies newline-separated extended regular
+expressions, evaluated case-insensitively as text with `grep -a -i -E` under the C
+locale. On PRs it is passed only when the head and base repositories are identical.
+An absent value does not prevent public shape checks. Public private-term output
+is a count only: no matching path, line or evidence. Maintainers must run the scanner
+locally with the terms file for diagnosis. Private terms cannot be allowlisted.
+Never put private patterns or their values in a contribution.
+
+## AI input and configuration
+
+The workflow is generated by `scripts/generate-oss-hygiene-workflow.ts`.
+Regenerate it and commit the generator and workflow together. The initial
+installation needs the default-branch workflow and compatible guard files on each
+protected PR base before a contribution can pass. PR scans
+compare the merge base to the head; matrix legs reuse the same pinned SHAs.
+
+The AI uses `claude-sonnet-5-5` at high effort with read-only tools confined to a
+runner-temporary input directory via `.github/scripts/review-tool-policy.sh`.
+`index.txt` lists every input file with its size and part number, plus only the paths
+with content in that part. The complete change path list appears once in
+`change-paths.txt` in part 1 and is used separately for verdict path validation.
+Indexes and that full list count toward the byte cap. Patches have real newlines in
+`patches/NNNN.patch`; oversized paths are split by hunks, then lines when a hunk
+itself is too large. Intermediate additions absent from the net diff appear in
+`transient-additions.patch`. Commit messages, PR text and skipped-content inventory
+appear in part 1. Each part is at most 150000 UTF-8 bytes; more than eight parts
+fails closed with a fixed message. A matrix re-derives each part from Git objects
+without artifact transfer, at most two at a time. Every leg uses the seven-slot OAuth
+ladder. The first valid verdict ends the ladder; a block is never retried as a second
+opinion. Only infrastructure failures advance to the next slot.
+
+Verdicts are read from the action's execution file, never logged step environments.
+Public summaries contain fixed messages, enumerated categories and validated change
+paths only, never model prose. A non-image binary or a lockfile without its manifest
+in the skipped inventory requires the model to block.
+
+At least one Actions secret named `CLAUDE_CODE_OAUTH_TOKEN_1` through
+`CLAUDE_CODE_OAUTH_TOKEN_7` must be available; later slots are optional. No hosting
+credentials are needed. `OSS_HYGIENE_PRIVATE_TERMS` is optional.
+
+After live pass, block, fork, privacy, missing-capacity and matrix rehearsals, add
+`oss-hygiene-deterministic` and `oss-hygiene-ai` to the `require-gates` ruleset on
+`main` (and any protected staging branch).
+
+## Known limits
+
+- A lockfile source in the short `user@host:path` form is not reported when the host
+  is a single label equal to a locator keyword (`git`, `ssh`, `http`, `https`, `npm`,
+  `file`, `link`, `patch`, `portal`, `catalog`, `workspace`). Dotted hosts, numeric
+  addresses and URL forms remain reported, and the AI check reads every lockfile line.
+- Lockfile locator keywords `github:`, `gitlab:`, `bitbucket:`, `jsr:` and `exec:`
+  are not recognized as locators (`pnpm-lock.yaml` does not use them).
+- A URL inside a deprecation message added to `pnpm-lock.yaml` is reported as a
+  registry host unless permitted in policy.
+- A quoted string starting with `M`/`m` composed solely of SVG path letters and
+  numbers followed by an address is treated as SVG path data.
+- A lowercase `path:` field with a quoted `/home/...` value is exempt in non-YAML
+  files, including Markdown.
+- UTF-16 text whose byte alignment is shifted after the byte-order mark is not decoded.
+- Visual content of images, encoded values, archives, unfamiliar provider naming,
+  indirect identifiers and model misses still require human review.

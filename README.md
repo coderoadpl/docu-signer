@@ -147,7 +147,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow (~5
   (dead files + dependency hygiene), `doc-lint`
   (docs ↔ enforcer-config, injected counts, env-schema ↔ `.env.example`,
   strict server CSP validation, dead links), and vitest with coverage across
-  **<!--count:test-files-->120<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->122<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `agentproofarch_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → document archive →
@@ -170,7 +170,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # Chromium all specs + WebKit documents over the real stack
 ```
 
-<!--count:config-regression-->45<!--/count--> config-regression probes guard the
+<!--count:config-regression-->61<!--/count--> config-regression probes guard the
 covered boundary rules — most feed a violating fixture and
 assert the gate still goes red, a few are structural rule-presence checks rather
 than fixture-feeding probes — so you can't silently delete one of those rules and
@@ -192,7 +192,9 @@ The Node process serves both the API and SPA; uploads use the same-origin API.
 Vercel hosting, Vercel Blob and Vercel Previews are retired, and the project
 and Blob store are deleted. Deployment manifests, overlays, pinned container
 digests and rollout automation are maintained in the separate private
-`coderoadpl/docu-signer--backup` infrastructure repository.
+infrastructure repository. Public contribution hygiene (deterministic scanner +
+independent AI check on every PR and push) is documented in
+[docs/oss-hygiene.md](docs/oss-hygiene.md).
 
 ## Backups
 

@@ -68,7 +68,7 @@ describe('deploy admin seed', () => {
     const absent = configuredSeedAdmins({});
     expect(absent).toEqual([]);
     expect(await ensureSeedAdmins(db, absent)).toEqual([]);
-    expect(await ensureDeploySeed(db, absent, 'docu-signer-nine.vercel.app')).toEqual({
+    expect(await ensureDeploySeed(db, absent, 'docu-signer.example.test')).toEqual({
       admins: [],
       domain: null,
     });
@@ -79,10 +79,10 @@ describe('deploy admin seed', () => {
       SEED_ADMIN1_EMAIL: 'owner@deploy.example',
       SEED_ADMIN1_PASSWORD: 'first-password',
     });
-    expect(await ensureDeploySeed(db, initial, 'docu-signer-nine.vercel.app')).toEqual({
+    expect(await ensureDeploySeed(db, initial, 'docu-signer.example.test')).toEqual({
       admins: [{ email: 'owner@deploy.example', role: 'owner', status: 'created' }],
       domain: {
-        domain: 'docu-signer-nine.vercel.app',
+        domain: 'docu-signer.example.test',
         status: 'created',
       },
     });
@@ -125,7 +125,7 @@ describe('deploy admin seed', () => {
     expect(domainRows).toHaveLength(1);
     expect(domainRows[0]).toMatchObject({
       tenantId: 'tenant-default',
-      domain: 'docu-signer-nine.vercel.app',
+      domain: 'docu-signer.example.test',
       kind: 'custom',
       verified: true,
     });

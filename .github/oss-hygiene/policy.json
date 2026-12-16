@@ -1,0 +1,58 @@
+{
+  "binaryExtensions": [".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".woff", ".woff2", ".ttf", ".pdf", ".zip", ".gz", ".tgz"],
+  "registryHosts": ["registry.npmjs.org", "registry.yarnpkg.com", "npm.pkg.github.com", "static.crates.io", "files.pythonhosted.org", "pypi.org"],
+  "detectors": {
+    "ipv4": true,
+    "shared-ipv4": true,
+    "ipv6": true,
+    "address-host": true,
+    "tailnet-host": true,
+    "provider-host": true,
+    "secret-reference": true,
+    "home-path": true,
+    "credential": true,
+    "private-term": true,
+    "forbidden-path": true,
+    "unscanned-content": true,
+    "registry-host": true
+  },
+  "pathRules": [],
+  "allowlist": [
+    {
+      "path": ".github/oss-hygiene/policy.json",
+      "detector": "ipv4",
+      "value": "1.2.3.4",
+      "reason": "Exact four-part version test value defining the scoped fixture exception in this policy."
+    },
+    {
+      "path": "scripts/oss-hygiene.test.ts",
+      "detector": "ipv4",
+      "value": "1.2.3.4",
+      "reason": "Exact version regression fixture; arbitrary quoted addresses remain covered."
+    },
+    {
+      "path": ".github/oss-hygiene/policy.json",
+      "detector": "provider-host",
+      "value": "ep-autumn-haze-a1b2c3.us-east-2.aws.neon.tech",
+      "reason": "Exact synthetic Neon direct host literal defining the backup URL parser test exception."
+    },
+    {
+      "path": ".github/oss-hygiene/policy.json",
+      "detector": "provider-host",
+      "value": "ep-autumn-haze-pooler.us-east-2.aws.neon.tech",
+      "reason": "Exact synthetic Neon pooler host literal defining the backup URL rejection test exception."
+    },
+    {
+      "path": "scripts/backup-logic.test.ts",
+      "detector": "provider-host",
+      "value": "ep-autumn-haze-a1b2c3.us-east-2.aws.neon.tech",
+      "reason": "Synthetic Neon direct connection host used to test PostgreSQL URL decomposition."
+    },
+    {
+      "path": "scripts/backup-logic.test.ts",
+      "detector": "provider-host",
+      "value": "ep-autumn-haze-pooler.us-east-2.aws.neon.tech",
+      "reason": "Synthetic Neon pooler host used to verify backup URL rejection of pooled endpoints."
+    }
+  ]
+}
