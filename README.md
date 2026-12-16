@@ -147,7 +147,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow (~5
   (dead files + dependency hygiene), `doc-lint`
   (docs ↔ enforcer-config, injected counts, env-schema ↔ `.env.example`,
   strict server CSP validation, dead links), and vitest with coverage across
-  **<!--count:test-files-->121<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->120<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `agentproofarch_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → document archive →
@@ -186,20 +186,22 @@ tenant-scoped use-case takes `ctx.identity` and every repository call requires
 
 ## Deployment
 
-Production runs at <https://docu-signer.coderoad.pl> on self-hosted
-`backoffice-1` k3s with AWS S3 (`eu-central-1`) and OVH Managed PostgreSQL 17.
+Production runs at <https://docu-signer.coderoad.pl> as a self-hosted Node
+container on Kubernetes with S3-compatible object storage and PostgreSQL 17.
 The Node process serves both the API and SPA; uploads use the same-origin API.
 Vercel hosting, Vercel Blob and Vercel Previews are retired, and the project
-and Blob store are deleted. The [Kubernetes package](deploy/k8s/README.md)
-contains the deployment overlays and pinned container digests.
+and Blob store are deleted. Deployment manifests, overlays, pinned container
+digests and rollout automation are maintained in the separate private
+`coderoadpl/docu-signer--backup` infrastructure repository.
 
 ## Backups
 
-Nightly k3s CronJobs run on `backoffice-1`: `docu-signer-backup` writes
-PostgreSQL and object snapshots to Restic S3, while
-`docu-signer-backup-gdrive` runs `scripts/backup.ts` to create a self-contained
-PostgreSQL + S3 ZIP on Google Drive. Setup, retention and restore checks are
-in the [backup runbook](docs/backup.md).
+Nightly backup jobs write PostgreSQL and object snapshots to Restic S3 and
+run `scripts/backup.ts` to create a self-contained PostgreSQL + S3 ZIP on Google
+Drive without the application server. CronJobs, schedules and operator settings
+live in the private infrastructure repository; the generic backup image stays
+here. Backup format, retention and restore checks are documented in the
+[backup runbook](docs/backup.md).
 
 ## Operating hygiene for agent-driven repos
 

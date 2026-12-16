@@ -65,9 +65,10 @@ enterprise customer questionnaire)
 
 ## Vendor-fact refresh (trigger: quarterly, or before relying on the fact)
 
-- Re-verify OVH PostgreSQL restore windows and S3 backup retention against primary
-  sources; add "as of" dates beside every vendor limit cited in
-  jobs-research.md and architecture.md §backups.
+- Re-verify the configured PostgreSQL provider's restore windows and S3 backup
+  retention against primary sources and the private infrastructure repository;
+  add "as of" dates beside every vendor limit cited in jobs-research.md and
+  architecture.md §backups.
 
 ## Unlegislated demo decisions (trigger: the next edit touching each)
 

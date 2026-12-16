@@ -127,7 +127,7 @@ describe('public migration journal on real Postgres', () => {
     expect(await readJournal()).toEqual(before);
   });
 
-  it('applies and reruns migrations as an OVH-like role that cannot create schemas', async () => {
+  it('applies and reruns migrations as a restricted role that cannot create schemas', async () => {
     const password = randomUUID();
     await admin.query(`DROP ROLE IF EXISTS ${pg.escapeIdentifier(roleName)}`);
     await admin.query(`CREATE ROLE ${pg.escapeIdentifier(roleName)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD ${pg.escapeLiteral(password)}`);

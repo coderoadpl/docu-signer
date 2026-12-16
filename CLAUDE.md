@@ -191,9 +191,8 @@ Per-layer one-screen summaries live beside the code — [`core/CLAUDE.md`](core/
   verification adapter, and the standalone DB/ops entrypoints `adapters/db/migrate.ts`,
   `adapters/db/seed.ts`, `adapters/db/seed-deploy.ts`, and
   `scripts/backup.ts` are sanctioned
-  composition points outside the server root. Backup runs from the k3s
-  `docu-signer-backup-gdrive` CronJob without
-  the server. Seed needs the real auth and
+  composition points outside the server root. `scripts/backup.ts` runs as a
+  standalone backup job without the server. Seed needs the real auth and
   database adapters to hash credentials and persist bootstrap data, just as
   migrate needs the real database adapter.
 - `apps/web` and `apps/cli` import `core/client` (+ auth client adapter), never
@@ -232,10 +231,12 @@ tests at the core layer.
 
 ## Production
 
-Production runs on self-hosted `backoffice-1` k3s, AWS S3 (`eu-central-1`)
-and OVH Managed PostgreSQL 17. Vercel hosting, Blob and Previews are retired.
-Nightly backups use `docu-signer-backup` (Restic S3) and
-`docu-signer-backup-gdrive` (Google Drive ZIP) CronJobs.
+Production runs on self-hosted Kubernetes with S3-compatible object storage
+and PostgreSQL 17. Vercel hosting, Blob and Previews are retired.
+Deployment manifests, overlays, backup CronJobs and pull-based rollouts are
+maintained in the separate private `coderoadpl/docu-signer--backup`
+infrastructure repository. This public repository retains the generic application
+and backup container builds.
 
 ## Dev notes
 

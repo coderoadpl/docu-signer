@@ -9,7 +9,7 @@ editing `apps/`.
 
 The deliverable edges: `server/` (Hono composition + routes), `web/` (the SPA),
 `cli/` (the command-line client). Composition and delivery only — no domain
-logic lives here. Production uses the Node entry on `backoffice-1` k3s;
+logic lives here. Production uses the Node entry in a self-hosted Node container;
 Vercel hosting and Previews are retired.
 
 ## What it may import

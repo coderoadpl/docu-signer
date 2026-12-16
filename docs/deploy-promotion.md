@@ -1,9 +1,13 @@
 # Publikacja wydania na własnym klastrze
 
-Produkcja <https://docu-signer.coderoad.pl> działa na `backoffice-1` k3s,
-z AWS S3 (`eu-central-1`) oraz OVH Managed PostgreSQL 17. Obraz Node obsługuje
-API i SPA z jednego originu. Vercel hosting, Vercel Blob i Vercel Previews są
-wycofane; projekt i magazyn Blob są usunięte. Nie stanowią ścieżki rollbacku.
+Produkcja <https://docu-signer.coderoad.pl> działa jako samodzielnie hostowany
+kontener Node na Kubernetes, z magazynem obiektów zgodnym z S3 i PostgreSQL 17.
+Obraz Node obsługuje API i SPA z jednego originu. Manifesty, overlaye,
+harmonogramy zadań oraz automatyzacja wdrożeń są utrzymywane w osobnym prywatnym
+repozytorium infrastruktury `coderoadpl/docu-signer--backup`; publiczne
+repozytorium aplikacji zawiera ogólne pliki budowania obrazów. Vercel hosting,
+Vercel Blob i Vercel Previews są wycofane; projekt i magazyn Blob są usunięte.
+Nie stanowią ścieżki rollbacku.
 
 ## Brama zatwierdzania
 
@@ -27,12 +31,10 @@ samego agenta. Pełne rozstrzygnięcia są w
 2. Zatwierdź i scal PR do `main` przez powyższą bramę.
 3. Workflow `release-image` publikuje obrazy aplikacji i backupu do GHCR pod
    tagami `main`. Zapisz SHA źródła i digests z jego wyniku.
-4. Po jednorazowym `kubectl apply -k deploy/k8s/overlays/backoffice-1` przez
-   uprawnionego operatora CronJob `docu-signer-autodeploy` co trzy minuty
-   rozwiązuje tagi `main` do niezmiennych digestów i aktualizuje aplikację oraz
-   obraz zadania Google Drive. Kolejne zatwierdzone merge nie wymagają ręcznego
-   `kubectl`. RBAC ogranicza odczyt i patch do tych dwóch zasobów, bez dostępu
-   do Secretów. Ten runbook nie przyznaje agentowi dostępu do produkcji;
+4. Uprawniony operator utrzymuje wdrożenie i mechanizm pobierania zatwierdzonych
+   digestów zgodnie z prywatnym runbookiem infrastruktury. Tam znajdują się
+   manifesty, konfiguracja pull-based rolloutów, harmonogram i zakres RBAC.
+   Ten publiczny runbook nie przyznaje agentowi dostępu do produkcji;
    sekrety pozostają poza repozytorium i obrazem.
 5. Sprawdź rollout, gotowość, `/api/health` i zgodność `sha` z wydanym commitem.
    Uruchom `post-deploy-smoke` z `expected_sha` równym pełnemu SHA źródła obrazu.
@@ -64,21 +66,17 @@ Takim dowodem jest zgodność SHA w przebiegu z jawnie podanym `expected_sha`.
 
 ## Rollback i odtworzenie
 
-CronJob czeka do 180 s na gotowość nowej generacji Deploymentu. Błąd lub timeout
-powoduje przywrócenie poprzedniego obrazu, zapis adnotacji
-`docu-signer.coderoad.pl/failed-app-digest` i błąd Jobu. Ten sam wadliwy digest
-nie jest ponawiany; nowy digest odblokowuje próbę. Przywrócenie obrazu nie jest
-potwierdzeniem gotowości rollbacku — sprawdź stan Deploymentu i logi Jobu.
-Poprzedni sprawdzony digest pozostaje też punktem wyjścia do ręcznego cofnięcia
-kodu przez uprawnionego operatora. Aby utrzymać ręczny rollback, najpierw zawieś
-`CronJob/docu-signer-autodeploy` (`spec.suspend: true`); inaczej kolejny przebieg
-ponownie zastosuje aktualny `main`. Starszy kod musi być zgodny z aktualnym schematem.
+Uprawniony operator przywraca poprzedni sprawdzony digest zgodnie z prywatnym
+runbookiem infrastruktury. Przed ręcznym rollbackiem trzeba zatrzymać automatyczne
+rollouty, aby nie zastosowały ponownie bieżącego obrazu. Limity oczekiwania,
+obsługa nieudanego digestu i wznowienie automatyzacji są częścią tego prywatnego
+runbooka. Samo ustawienie poprzedniego obrazu nie potwierdza gotowości — sprawdź
+stan wdrożenia i logi. Starszy kod musi być zgodny z aktualnym schematem.
 Cofnięcie schematu lub danych jest osobną operacją odtworzenia z kopii, nie
 skutkiem uruchomienia starszego kontenera. Zmiany w repozytorium przechodzą
 przez tę samą bramę akceptacji.
 
-Kopie nocne to `docu-signer-backup` (Restic S3) oraz
-`docu-signer-backup-gdrive` (Google Drive ZIP). Sprawdź ich świeżość i sumy
-kontrolne zgodnie z [runbookiem backupu](backup.md), a po rollbacku ponownie
-sprawdź SHA, smoke i operacje na plikach. Nie przywracaj zapisów przed
+Kopie nocne obejmują Restic S3 oraz Google Drive ZIP. Sprawdź ich świeżość
+i sumy kontrolne zgodnie z [runbookiem backupu](backup.md), a po rollbacku
+ponownie sprawdź SHA, smoke i operacje na plikach. Nie przywracaj zapisów przed
 potwierdzeniem integralności bazy oraz obiektów S3.

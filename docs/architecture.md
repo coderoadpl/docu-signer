@@ -47,10 +47,11 @@ never carries silent gaps.
   against a real database and drives health → sign-in → documents through the
   CLI, asserting taxonomy exit codes. Static-green is not done; the app must
   actually run.
-- **Self-hosted Node on k3s (`backoffice-1`), AWS S3, and OVH Managed PostgreSQL 17**
+- **Self-hosted Node on Kubernetes, S3-compatible object storage, and PostgreSQL 17**
   is the production deploy target (`Dockerfile`, `apps/server/src/entry.node.ts`,
-  `deploy/k8s/overlays/backoffice-1`); Vercel hosting, Vercel Blob, and `VERCEL*`
-  env reads are retired. The deploy seed binds the configured host to the fixed
+  `DB_DRIVER=node-postgres`, `STORAGE_DRIVER=s3`); production manifests and secrets
+  are maintained in a separate private infrastructure repository. Vercel hosting,
+  Vercel Blob, and `VERCEL*` env reads are retired. The deploy seed binds the configured host to the fixed
   `default` tenant; this fork ships no tenant-domain provisioning surface.
   **Vendor packages are contained**: `@vercel/*` and `@neondatabase/*` may be
   imported only inside `adapters/` (lint-enforced by
@@ -86,8 +87,8 @@ Dependency rules (enforced):
   the PDF seal verification adapter; the standalone DB/ops entrypoints
   `adapters/db/migrate.ts`, `adapters/db/seed.ts`,
   `adapters/db/seed-deploy.ts`, and `scripts/backup.ts` are also sanctioned
-  composition points outside the server root. Backup runs from the k3s
-  `docu-signer-backup-gdrive` CronJob without the server. Seed needs the real
+  composition points outside the server root. `scripts/backup.ts` runs as a
+  standalone backup job without the server. Seed needs the real
   auth and database adapters to hash credentials
   and persist bootstrap data, just as migrate needs the real database adapter.
 - `@vercel/*` and `@neondatabase/*` are importable only inside `adapters/`
@@ -788,12 +789,14 @@ there, nothing to enforce in the repo. Operational data (jobs/outbox,
 processed-events) gets a per-table prune job only when volume demands it
 (§Background jobs and webhooks).
 
-**Backups** (NORMATIVE NOW): on `backoffice-1`, disaster recovery runs two
-independent nightly k3s CronJobs — `docu-signer-backup` (`pg_dump` + S3 blobs
-mirror into Restic on AWS S3) and `docu-signer-backup-gdrive` (`scripts/backup.ts`
-writing a self-contained ZIP with `database.sql`, blobs, `SHA256SUMS` and
-`INDEX.txt` to Google Drive); see [backup.md](backup.md). The upstream Neon
-instant-restore guidance remains historical reference for `neon-http` deployments.
+**Backups** (NORMATIVE NOW): disaster recovery uses independent nightly backup
+jobs: `pg_dump` + S3 object snapshots into Restic, and the standalone
+`scripts/backup.ts` writing a self-contained ZIP with `database.sql`, blobs,
+`SHA256SUMS` and `INDEX.txt` to Google Drive. CronJobs, schedules and operator
+configuration live in the private infrastructure repository; see
+[backup.md](backup.md) for the application-side format and restore checks. The
+upstream Neon instant-restore guidance remains historical reference for
+`neon-http` deployments.
 
 **OUT OF SCOPE** — audit trail (trigger: a specific compliance or contractual
 requirement). There is no append-only audit log at the foundation level. Wide
@@ -1247,23 +1250,26 @@ all app-domain, decided per product.
 
 Self-hosted Node packaged as a `linux/amd64` container (`Dockerfile`,
 `apps/server/src/entry.node.ts`, `DB_DRIVER=node-postgres`, `STORAGE_DRIVER=s3`)
-on k3s (`deploy/k8s/overlays/backoffice-1`) with AWS S3 (`eu-central-1`) and OVH
-Managed PostgreSQL 17 is the production target. Vercel hosting (`vercel.json`,
-`api/index.ts`) and Vercel Blob are retired and removed; `DB_DRIVER=neon-http`
-remains available in `adapters/db/`. The deploy seed binds `APP_BASE_DOMAIN` to
-the fixed `default` tenant. On merges to `main`, `.github/workflows/release-image.yml`
-builds and publishes immutable image digests to GHCR, and `CronJob/docu-signer-autodeploy`
-rolls them out automatically on `backoffice-1` (see [deploy/k8s/README.md](../deploy/k8s/README.md)
-and [deploy-promotion.md](deploy-promotion.md)). The required CI set on `main` is
-`check`, `smoke`, `e2e`, and `ai-review`; `visual` is advisory.
+on Kubernetes with S3-compatible object storage and PostgreSQL 17 is the
+production target. Vercel hosting (`vercel.json`, `api/index.ts`) and Vercel Blob
+are retired and removed; `DB_DRIVER=neon-http` remains available in `adapters/db/`.
+The deploy seed binds `APP_BASE_DOMAIN` to the fixed `default` tenant. On merges
+to `main`, `.github/workflows/release-image.yml` builds and publishes immutable
+application and backup image digests to GHCR. Production Kubernetes manifests,
+secrets, backup CronJobs and pull-based rollout automation are maintained in the
+separate private `coderoadpl/docu-signer--backup` infrastructure repository, not
+in this public application repository. See [deploy-promotion.md](deploy-promotion.md)
+for the release gate and attestation. The required CI set on `main` is `check`,
+`smoke`, `e2e`, and `ai-review`; `visual` is advisory.
 
 ## Environments (historical upstream Vercel model)
 
 > **Fork status (docu-signer, updated 2026-12-16).** The Vercel four-environment
 > topology, `production` branch, shared Vercel Preview/Blob notes, and
 > `vercel env pull` controls below are **historical upstream reference — retired
-> in this fork**. Production here runs on self-hosted `backoffice-1` k3s + AWS S3
-> + OVH Managed PostgreSQL 17, with `staging → main` gated by
+> in this fork**. Production here runs on self-hosted Kubernetes with
+> S3-compatible object storage and PostgreSQL 17; deployment configuration lives
+> in the private infrastructure repository, with `staging → main` gated by
 > `protect-main-history` and `require-gates` (PR + one approving owner review +
 > `check`/`smoke`/`e2e`/`ai-review`, merge commits only, no bypass) and
 > owner-managed Kubernetes `Secret`s applied from 1Password. See

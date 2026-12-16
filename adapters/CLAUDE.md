@@ -21,7 +21,7 @@ is the only place framework and vendor SDKs live.
   continues to reject `@vercel/*` outside this layer.
 - Never `apps/**`. Never `core/client`.
 - Repositories must not use `db.transaction`: although production now uses
-  `node-postgres` with OVH Managed PostgreSQL 17, the supported `neon-http`
+  `node-postgres` with PostgreSQL 17, the supported `neon-http`
   driver has no transaction support. Enforce multi-statement invariants with
   constraints/unique indexes.
 
@@ -34,8 +34,8 @@ is the only place framework and vendor SDKs live.
   adapter; and
   `adapters/db/migrate.ts`, `adapters/db/seed.ts`,
   `adapters/db/seed-deploy.ts` and `scripts/backup.ts` are sanctioned standalone composition points
-  outside the server root. Backup runs from the
-  k3s `docu-signer-backup-gdrive` CronJob without the server. Seed needs the
+  outside the server root. Backup runs as a standalone job without the server;
+  its deployment manifests are maintained in the private infrastructure repository. Seed needs the
   real auth and database adapters to hash
   credentials and persist bootstrap data, just as migrate needs the real database
   adapter.

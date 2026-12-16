@@ -26,15 +26,14 @@ each.
 
 ## Conscious deltas from agentproofarch
 
-- Kubernetes overlays and a Node image replace the upstream self-host stack;
-  production runs on self-hosted `backoffice-1` k3s, AWS S3 (`eu-central-1`)
-  and OVH Managed PostgreSQL 17. Vercel hosting, Blob and Previews are retired;
-  the Vercel project, Blob store and Vercel-managed Neon database are deleted.
-  Node Postgres migrations record their journal in `public.__drizzle_migrations`
-  without `CREATE SCHEMA` (required by OVH Web Cloud DB). On
-  `backoffice-1`, Traefik uses `externalTrafficPolicy: Cluster`, so auth and
-  invitation rate limits share one node-IP bucket (accepted for 2 users unless
-  Traefik is switched to `Local`).
+- A self-hosted Node container with S3-compatible object storage and PostgreSQL
+  17 replaces the upstream hosting stack. Vercel hosting, Blob and Previews are
+  retired; the Vercel project, Blob store and Vercel-managed Neon database are
+  deleted. Deployment manifests, Kubernetes overlays, backup CronJobs and
+  pull-based rollouts live in the private `coderoadpl/docu-signer--backup`
+  infrastructure repository. Node Postgres migrations record their journal in
+  `public.__drizzle_migrations` without `CREATE SCHEMA`, compatible with managed
+  PostgreSQL hosts that disallow schema creation.
 - Branch rulesets armed 2026-08-15: `protect-main-history` (no deletion, no
   force-push, no bypass) and `require-gates` (PR with one approving owner
   review + required checks `check`/`smoke`/`e2e`/`ai-review`, merge commits
@@ -65,9 +64,8 @@ each.
   Production releases still require the owner-approved promotion into `main`.
   The upstream `main → production` stage is collapsed into the review wall on
   `main`; this fork has no `production` branch. Container images are published
-  by `release-image`; after a one-time overlay apply, `backoffice-1` pulls
-  their immutable `main` digests every three minutes via `docu-signer-autodeploy`,
-  with scoped get/patch RBAC, automatic image rollback and a failed-digest guard.
+  by `release-image`; pull-based rollouts of immutable `main` digests and their
+  rollback policy are maintained in the private infrastructure repository.
 - Remote production smoke runs daily at 07:17 UTC and by `workflow_dispatch`.
   An optional `expected_sha` enables exact deploy attestation; without it the
   health, headers and unauthenticated surface are still checked.
@@ -109,9 +107,9 @@ each.
 - The fresh-clone `quickstart:probe` and its CI step were removed with the demo
   verticals they drove; the README quickstart is now convention, not enforced.
 - `scripts/backup.ts` is a sanctioned standalone composition site because the cron backup runs without the server.
-- Nightly backups run as k3s CronJobs on `backoffice-1`: `docu-signer-backup`
-  writes Restic snapshots to S3 and `docu-signer-backup-gdrive` writes a ZIP to
-  Google Drive. The private backup repository is no longer the production scheduler.
+- Nightly backups produce Restic snapshots on S3 and self-contained ZIPs on
+  Google Drive. Backup CronJobs, schedules and operator configuration are
+  maintained in the private infrastructure repository.
 - The user-preference resource consciously skips the CLI step of the 12-step chain: column preferences are a web-view concern with no CLI surface to configure.
 - API token `lastUsedAt` renders in Konto > Tokeny API despite the no-storage-timestamps rule: token hygiene is that security surface's purpose (agent decision 2026-08-02; owner may veto).
 - Document comment `createdAt` renders beside the comment because it records the user action of posting (owner request 2026-08-16); no other document storage timestamp is exposed.

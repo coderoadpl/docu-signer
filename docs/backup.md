@@ -1,29 +1,31 @@
 # Nocne kopie zapasowe
 
-Produkcja działa na `backoffice-1` (k3s), AWS S3 w `eu-central-1` i OVH Managed
-PostgreSQL 17. Dwa nocne zadania CronJob tworzą niezależne kopie:
+Produkcja działa jako samodzielnie hostowany kontener Node na Kubernetes,
+z magazynem obiektów zgodnym z S3 i PostgreSQL 17. Dwa nocne zadania tworzą
+niezależne kopie:
 
-- `docu-signer-backup`: zrzut PostgreSQL i obiekty S3 w repozytorium Restic S3.
-- `docu-signer-backup-gdrive`: pełny ZIP PostgreSQL + S3 na Google Drive,
-  tworzony przez `scripts/backup.ts` w obrazie `Dockerfile.backup` z klientem PG17.
+- Zrzut PostgreSQL i obiekty S3 w repozytorium Restic S3.
+- Pełny ZIP PostgreSQL + S3 na Google Drive, tworzony przez `scripts/backup.ts`
+  w obrazie `Dockerfile.backup` z klientem PG17, bez uruchamiania serwera aplikacji.
 
-Konfiguracja i przypięte obrazy są w [overlayu Kubernetes](../deploy/k8s/README.md).
-Vercel hosting, Vercel Blob i Previews są wycofane; projekt i magazyn Blob są
-usunięte. Prywatne repozytorium backupu nie jest już harmonogramem produkcyjnym.
+Manifesty Kubernetes, CronJoby, harmonogramy, przypięte obrazy i konfiguracja
+operatora są utrzymywane w osobnym prywatnym repozytorium infrastruktury
+`coderoadpl/docu-signer--backup`. Ten publiczny runbook opisuje format kopii,
+wymagane uprawnienia i kontrole odtworzenia. Vercel hosting, Vercel Blob
+i Previews są wycofane; projekt i magazyn Blob są usunięte.
 
 ## Konfiguracja i nadzór
 
-Restic korzysta z sekretu `docu-signer-backup-env`: `BACKUP_DATABASE_URL`,
-`RESTIC_PASSWORD` oraz klucze AWS. Kontenery dostają tylko potrzebne im klucze:
-zrzut bazy — URL bazy, pobieranie obiektów — odczyt `docu-signer--files`, Restic
-— zapis `backoffice-1--backup/docu-signer/*` i hasło repozytorium.
+Sekrety są dostarczane przez operatora poza repozytorium i obrazem. Kontenery
+otrzymują tylko potrzebne uprawnienia: zrzut bazy — `BACKUP_DATABASE_URL`,
+pobieranie obiektów — odczyt źródłowego bucketu S3, Restic — zapis do osobnego
+repozytorium kopii i jego `RESTIC_PASSWORD`.
 
-Google Drive korzysta dodatkowo z `docu-signer-backup-gdrive-env` z
-`GOOGLE_SERVICE_ACCOUNT_JSON`; folder wskazuje `GOOGLE_DRIVE_FOLDER_ID`.
-Tożsamość usługi musi mieć dostęp do folderu w dedykowanym Shared Drive.
-Zadanie działa o `02:37 Europe/Warsaw`. Zewnętrzny `backup-watch` w repozytorium
-fleet sprawdza oba zadania co 2 godziny i alarmuje przy błędzie lub opóźnieniu
-powyżej 26 godzin. Udany backup nie zastępuje okresowego testu odtworzenia.
+Google Drive wymaga dodatkowo `GOOGLE_SERVICE_ACCOUNT_JSON`; folder wskazuje
+`GOOGLE_DRIVE_FOLDER_ID`. Tożsamość usługi musi mieć dostęp do folderu
+w dedykowanym Shared Drive. Harmonogram, nazwy zasobów, konfiguracja sekretów
+oraz monitorowanie błędów i opóźnień są opisane w prywatnym repozytorium
+infrastruktury. Udany backup nie zastępuje okresowego testu odtworzenia.
 
 Skrypt ZIP preferuje `BACKUP_DATABASE_URL`, z zachowanym aliasem
 `NEON_DATABASE_URL_UNPOOLED` dla zgodności. URL musi być bezpośrednim adresem
@@ -54,7 +56,7 @@ samodzielną kopią; przywracanie nie wymaga wcześniejszych archiwów.
 Skrypt weryfikuje zapis w Drive, zanim przeniesie stare kopie do Kosza.
 Retencja ZIP zachowuje siedem różnych dni i po jednej kopii z czterech
 ostatnich tygodni UTC, preferując niedzielę. Retencję Restic określa osobno
-manifest `cronjob-backup.yaml`.
+konfiguracja zadania w prywatnym repozytorium infrastruktury.
 
 Plik `docu-signer-backup-transfer-ledger.json` w folderze Drive rezerwuje
 planowane bajty przed pobraniem obiektów. Nieudana próba również zużywa
