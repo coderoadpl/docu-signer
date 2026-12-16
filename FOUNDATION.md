@@ -33,7 +33,7 @@ each.
   exemption (leaving `@vercel/*` and `@neondatabase/*` restricted strictly to
   `adapters/`), and `scripts/vercel-ignore-build.mjs` is deleted. Deployment
   manifests, Kubernetes overlays, backup CronJobs and pull-based rollouts live in
-  the private `coderoadpl/docu-signer--backup` infrastructure repository. Node
+  the separate private infrastructure repository. Node
   Postgres migrations record their journal in `public.__drizzle_migrations`
   without `CREATE SCHEMA`, compatible with managed PostgreSQL hosts that disallow
   schema creation.
