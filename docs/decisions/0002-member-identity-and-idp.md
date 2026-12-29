@@ -102,7 +102,7 @@ export (CSV/JSON incl. email) is a foundation capability.
   [provider-coupling-audit.md](../provider-coupling-audit.md) (docs first,
   code follows).
 
-  > **Landed (2026-07-20).** The P1 migration batch is complete: `` now
+  > **Landed (2026-07-20).** The P1 migration batch is complete: the repository now
   > ships foundation-owned `tenants`, `tenant_admins` and `members` tables (see
   > `adapters/db/app-schema.ts`), the organization plugin is gone, and no
   > provider organization/member table backs tenancy. This debt is resolved.

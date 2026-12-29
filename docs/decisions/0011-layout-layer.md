@@ -1,7 +1,10 @@
 # ADR-0011: The layout layer — page skeletons as a named, enforced structural element
 
 > **Layout decision retained; inventory superseded on 2026-08-01.** The shell now
-> exposes only the document archive and account settings.
+> exposes only the document archive and account settings. Decision 7's rejection
+> of `FocusCard` and `StatusView` was also superseded in Podpisy, which ships
+> `AppShell`, `FocusCard`, `PageContainer`, `SigningShell`, and `StatusView`
+> under `apps/web/src/components/layout/`.
 
 Date: 2026-07-27 · Status: accepted (owner-approved) · Builds on
 [ADR-0005](0005-client-application-state.md) (features are islands; the view↔core

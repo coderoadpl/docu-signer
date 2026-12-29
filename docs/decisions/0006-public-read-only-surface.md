@@ -1,6 +1,12 @@
 # ADR-0006: Public read-only contract surface — built shape and stances
 
-Date: 2026-07-21 · Status: accepted
+> **Partially superseded in Podpisy.** In addition to `getPublicTenantProfile`,
+> `/api/public/*` now exposes invitation lookup (`GET /api/public/invitations/:token`,
+> `getInvitation`) and invitation acceptance (`POST /api/public/invitations/:token/accept`,
+> `acceptInvitation`), with `hono/cors` allowing `GET` and `POST` on
+> `/api/public/*` only (`apps/server/src/public-app.ts`).
+
+Date: 2026-07-21 · Status: accepted, superseded in part (see note above)
 Implements: US-028, FR-23, FR-24 · Builds on
 [ADR-0001](0001-public-surface-embeds-over-pages.md) (public surface = headless
 API, not hosted pages).

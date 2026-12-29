@@ -1,6 +1,12 @@
 # ADR-0012: Per-origin CLI profiles
 
-Date: 2026-07-27 · Status: accepted (owner-approved)
+> **Superseded in part.** Per-origin profile storage remains current, but the
+> "deliberately no `APP_CLI_TOKEN`" decision below was later superseded when
+> personal API token authentication (`--token <value>` and `APP_CLI_TOKEN`) was
+> added to `apps/cli/src/main.ts` (precedence: `--token` > `APP_CLI_TOKEN` >
+> stored profile session).
+
+Date: 2026-07-27 · Status: accepted (owner-approved), superseded in part (see note above)
 
 ## Context
 

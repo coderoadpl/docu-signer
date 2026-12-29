@@ -1,6 +1,13 @@
 # ADR-0009: Package manager — npm → pnpm, for supply-chain hardening
 
-Date: 2026-07-26 · Status: accepted (owner decision, 2026-07-26) · Builds on
+> **Current mechanism; Vercel and scaffolder references retired.** Local, CI and
+> container installs all use pnpm with a frozen lockfile and the shared
+> `pnpm-workspace.yaml` policy. `lock-lint` runs as part of `check`; container
+> builds activate pnpm through Corepack, CI through `pnpm/action-setup`. Vercel
+> hosting (Decisions 7–8) and the upstream scaffolders (`scripts/new-resource.ts`,
+> `scripts/new-island.ts`) have since been retired/removed.
+
+Date: 2026-07-26 · Status: accepted (owner decision, 2026-07-26), superseded in part on retired targets · Builds on
 [ADR-0004](0004-no-exceptions-enforcement.md) (gates are enforcement, not
 convention — `lock-lint` is one of `check`'s members) and
 [architecture.md](../architecture.md) §Security, "Dependency hygiene".
