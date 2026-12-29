@@ -43,7 +43,10 @@ test('register a passkey in settings, then sign in with it (US-028a)', async ({ 
   ).toBeVisible();
 
   await page.getByRole('button', { name: 'Wyloguj się' }).click();
-  await page.goto('/login');
+  await expect(page).toHaveURL(/\/login$/u);
+  await expect(
+    page.getByRole('button', { name: 'Zaloguj się kluczem dostępu' }),
+  ).toBeVisible();
 
   await page.getByRole('button', { name: 'Zaloguj się kluczem dostępu' }).click();
   await expect(page.getByRole('heading', { name: 'Dokumenty' })).toBeVisible();

@@ -25,6 +25,21 @@ const DOCUMENT_ID = '11111111-1111-4111-8111-111111111111';
 const SOURCE_ID = '22222222-2222-4222-8222-222222222222';
 const SHARED_SESSION_ID = '55555555-5555-4555-8555-555555555555';
 
+const makePrivateSubmittedStrokes = (requestId: string) => ({
+  requestId,
+  inkColor: 'black' as const,
+  sourceSize: { width: 834, height: 620 },
+  contributedBy: { accountId: 'user-pad', label: 'Pad User' },
+  strokes: [
+    {
+      points: [
+        { x: 0.2, y: 0.4, pressure: 0.5 },
+        { x: 0.8, y: 0.6, pressure: 0.5 },
+      ],
+    },
+  ],
+});
+
 const queuedPadSubmission = {
   id: '88888888-8888-4888-8888-888888888888',
   requestId: null,
@@ -45,10 +60,11 @@ const queuedPadSubmission = {
 
 const installSharedTrayHandlers = () => {
   let submissions = [queuedPadSubmission];
-  const lastPolledAt = new Date().toISOString();
+  const createdAt = new Date().toISOString();
   server.use(
-    http.get('/api/pad-sessions/active', () =>
-      HttpResponse.json({
+    http.get('/api/pad-sessions/active', () => {
+      const lastPolledAt = new Date().toISOString();
+      return HttpResponse.json({
         ok: true,
         data: {
           session: {
@@ -57,20 +73,21 @@ const installSharedTrayHandlers = () => {
             createdBy: 'user-owner',
             mode: 'shared',
             status: 'active',
-            createdAt: lastPolledAt,
+            createdAt,
             expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
             lastPolledAt,
             currentRequest: null,
             currentDocument: queuedPadSubmission.document,
           },
         },
-      }),
-    ),
+      });
+    }),
     http.post('/api/pad-sessions/:sessionId/document', () =>
       HttpResponse.json({ ok: true, data: { document: queuedPadSubmission.document } }),
     ),
-    http.post('/api/pad-sessions/:sessionId/consume', () =>
-      HttpResponse.json({
+    http.post('/api/pad-sessions/:sessionId/consume', () => {
+      const lastPolledAt = new Date().toISOString();
+      return HttpResponse.json({
         ok: true,
         data: {
           submittedStrokes: null,
@@ -84,8 +101,8 @@ const installSharedTrayHandlers = () => {
           ],
           submissions,
         },
-      }),
-    ),
+      });
+    }),
     http.post(
       '/api/pad-sessions/:sessionId/submissions/:submissionId/consume',
       () => {
@@ -611,7 +628,7 @@ describe('DocumentSigningPage', () => {
   });
 
   it('discovers a recently polling global pad session as connected', async () => {
-    const lastPolledAt = new Date().toISOString();
+    const createdAt = new Date().toISOString();
     let sessionMode: 'private' | 'shared' = 'private';
     installEmptySharedPadHandlers();
     server.use(
@@ -625,11 +642,22 @@ describe('DocumentSigningPage', () => {
               createdBy: 'user-owner',
               mode: sessionMode,
               status: 'active',
-              createdAt: lastPolledAt,
+              createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
-              lastPolledAt,
+              lastPolledAt: new Date().toISOString(),
               currentRequest: null,
             },
+          },
+        }),
+      ),
+      http.post('/api/pad-sessions/:sessionId/consume', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            submittedStrokes: null,
+            lastPolledAt: new Date().toISOString(),
+            participants: [],
+            submissions: [],
           },
         }),
       ),
@@ -644,9 +672,9 @@ describe('DocumentSigningPage', () => {
               createdBy: 'user-owner',
               mode: 'shared',
               status: 'active',
-              createdAt: lastPolledAt,
+              createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
-              lastPolledAt,
+              lastPolledAt: new Date().toISOString(),
               currentRequest: null,
               currentDocument: null,
             },
@@ -687,6 +715,30 @@ describe('DocumentSigningPage', () => {
     expect(screen.queryByRole('button', { name: 'Podpisy: Weronika (1)' })).not.toBeInTheDocument();
   });
 
+  it('retries sharing the current document at the poll pace until it succeeds', async () => {
+    installSharedTrayHandlers();
+    const syncCallTimes: number[] = [];
+    server.use(
+      http.post('/api/pad-sessions/:sessionId/document', () => {
+        syncCallTimes.push(performance.now());
+        return syncCallTimes.length < 3
+          ? HttpResponse.json(
+              { ok: false, error: { code: 'internal', message: 'Chwilowy błąd' } },
+              { status: 500 },
+            )
+          : HttpResponse.json({ ok: true, data: { document: queuedPadSubmission.document } });
+      }),
+    );
+    await renderPage();
+    await signingCanvas();
+    await waitFor(() => expect(syncCallTimes).toHaveLength(3), { timeout: 10_000 });
+    const gaps = syncCallTimes.slice(1).map((time, index) => time - (syncCallTimes[index] ?? 0));
+    for (const gap of gaps) expect(gap).toBeGreaterThan(1000);
+
+    await new Promise((resolve) => window.setTimeout(resolve, 1700));
+    expect(syncCallTimes).toHaveLength(3);
+  }, 15_000);
+
   it('confirms before advancing with unplaced shared-tray signatures', async () => {
     installSharedTrayHandlers();
     const { router } = await renderPage(
@@ -706,7 +758,7 @@ describe('DocumentSigningPage', () => {
   });
 
   it('automatically requests the active mass-signing document when Auto-pad is on', async () => {
-    const lastPolledAt = new Date().toISOString();
+    const createdAt = new Date().toISOString();
     const requestedTitles: string[] = [];
     let activeRequestId: string | undefined;
     let submittedRequestId: string | undefined;
@@ -721,9 +773,9 @@ describe('DocumentSigningPage', () => {
               tenantId: 'tenant-1',
               createdBy: 'user-owner',
               status: 'active',
-              createdAt: lastPolledAt,
+              createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
-              lastPolledAt,
+              lastPolledAt: new Date().toISOString(),
               currentRequest: null,
             },
           },
@@ -777,7 +829,7 @@ describe('DocumentSigningPage', () => {
         if (submittedStrokes) submittedRequestId = submittedStrokes.requestId;
         return HttpResponse.json({
           ok: true,
-          data: { submittedStrokes, lastPolledAt },
+          data: { submittedStrokes, lastPolledAt: new Date().toISOString() },
         });
       }),
       http.get('/api/documents/33333333-3333-4333-8333-333333333333', () =>
@@ -888,6 +940,524 @@ describe('DocumentSigningPage', () => {
     unmount();
 
     await waitFor(() => expect(closed).toBe(0));
+  });
+
+  it('keeps polling the remote pad while the page re-renders faster than the poll period', async () => {
+    const requestId = '66666666-6666-4666-8666-666666666666';
+    const createdAt = new Date().toISOString();
+    let requested = false;
+    let consumeCalls = 0;
+    let storedStrokes: ReturnType<typeof makePrivateSubmittedStrokes> | null = null;
+    server.use(
+      http.get('/api/pad-sessions/active', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            session: {
+              id: SHARED_SESSION_ID,
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: 'private',
+              status: 'active',
+              createdAt,
+              expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
+              lastPolledAt: new Date().toISOString(),
+              currentRequest: null,
+            },
+          },
+        }),
+      ),
+      http.post('/api/pad-sessions/:sessionId/request', () => {
+        requested = true;
+        storedStrokes = makePrivateSubmittedStrokes(requestId);
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            request: { requestId, documentTitle: document.title },
+          },
+        });
+      }),
+      http.post('/api/pad-sessions/:sessionId/consume', () => {
+        consumeCalls += 1;
+        const submittedStrokes = storedStrokes;
+        storedStrokes = null;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            submittedStrokes,
+            lastPolledAt: new Date().toISOString(),
+          },
+        });
+      }),
+    );
+
+    await renderPage();
+    await signingCanvas();
+    fireEvent.click(await enabledButton('Poproś pad o podpis'));
+    await waitFor(() => expect(requested).toBe(true));
+
+    const fingerToggle = screen.getByRole('button', { name: 'Rysowanie palcem' });
+    let rerenders = 0;
+    const rerenderTimer = window.setInterval(() => {
+      rerenders += 1;
+      fireEvent.click(fingerToggle);
+    }, 200);
+    try {
+      expect(await screen.findByText('Wybrany odcisk: strona 1')).toBeVisible();
+    } finally {
+      window.clearInterval(rerenderTimer);
+    }
+
+    expect(rerenders).toBeGreaterThanOrEqual(3);
+    expect(consumeCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('stays connected and keeps private pad strokes that arrive before the page is ready', async () => {
+    const requestId = '66666666-6666-4666-8666-666666666666';
+    const createdAt = new Date().toISOString();
+    let consumeCalls = 0;
+    let storedStrokes: ReturnType<typeof makePrivateSubmittedStrokes> | null =
+      makePrivateSubmittedStrokes(requestId);
+    server.use(
+      http.get('/api/pad-sessions/active', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            session: {
+              id: SHARED_SESSION_ID,
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: 'private',
+              status: 'active',
+              createdAt,
+              expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
+              lastPolledAt: new Date(Date.now() - 3800).toISOString(),
+              currentRequest: { requestId, documentTitle: document.title },
+            },
+          },
+        }),
+      ),
+      http.post('/api/pad-sessions/:sessionId/consume', () => {
+        consumeCalls += 1;
+        const submittedStrokes = storedStrokes;
+        storedStrokes = null;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            submittedStrokes,
+            lastPolledAt: new Date().toISOString(),
+          },
+        });
+      }),
+    );
+
+    const defaultRender = vi.mocked(renderSourcePage).getMockImplementation();
+    if (!defaultRender) throw new Error('Missing renderSourcePage mock');
+    let releasePage: (() => void) | undefined;
+    const pageGate = new Promise<void>((resolve) => {
+      releasePage = resolve;
+    });
+    vi.mocked(renderSourcePage).mockImplementationOnce(async (...args) => {
+      await pageGate;
+      return defaultRender(...args);
+    });
+
+    try {
+      await renderPage();
+      expect(await screen.findByRole('button', { name: 'Pad połączony' })).toBeVisible();
+      const canvas = await screen.findByRole('application', {
+        name: 'Powierzchnia do rysowania podpisu',
+      });
+      await waitFor(() => expect(canvas).toHaveAttribute('aria-busy', 'true'));
+
+      await new Promise((resolve) => window.setTimeout(resolve, 1450));
+      expect(consumeCalls).toBeGreaterThanOrEqual(1);
+      expect(storedStrokes).toBeNull();
+      expect(screen.getByRole('button', { name: 'Pad połączony' })).toBeVisible();
+
+      releasePage?.();
+      await signingCanvas();
+
+      expect(screen.getByRole('button', { name: 'Pad połączony' })).toBeVisible();
+      expect(await screen.findByText('Wybrany odcisk: strona 1')).toBeVisible();
+    } finally {
+      releasePage?.();
+    }
+  });
+
+  it('materializes private pad strokes when a poll response arrives while the page is re-rendering', async () => {
+    const requestId = '66666666-6666-4666-8666-666666666666';
+    const createdAt = new Date().toISOString();
+    let storedStrokes: ReturnType<typeof makePrivateSubmittedStrokes> | null = null;
+    let markConsumeStarted: (() => void) | undefined;
+    const consumeStarted = new Promise<void>((resolve) => {
+      markConsumeStarted = resolve;
+    });
+    let releaseConsume: (() => void) | undefined;
+    const consumeGate = new Promise<void>((resolve) => {
+      releaseConsume = resolve;
+    });
+    server.use(
+      http.get('/api/pad-sessions/active', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            session: {
+              id: SHARED_SESSION_ID,
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: 'private',
+              status: 'active',
+              createdAt,
+              expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
+              lastPolledAt: new Date().toISOString(),
+              currentRequest: null,
+            },
+          },
+        }),
+      ),
+      http.post('/api/pad-sessions/:sessionId/request', () => {
+        storedStrokes = makePrivateSubmittedStrokes(requestId);
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            request: { requestId, documentTitle: document.title },
+          },
+        });
+      }),
+      http.post('/api/pad-sessions/:sessionId/consume', async () => {
+        if (storedStrokes) {
+          markConsumeStarted?.();
+          await consumeGate;
+        }
+        const submittedStrokes = storedStrokes;
+        storedStrokes = null;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            submittedStrokes,
+            lastPolledAt: new Date().toISOString(),
+          },
+        });
+      }),
+    );
+
+    const defaultRender = vi.mocked(renderSourcePage).getMockImplementation();
+    if (!defaultRender) throw new Error('Missing renderSourcePage mock');
+    let releasePage2: (() => void) | undefined;
+    const page2Gate = new Promise<void>((resolve) => {
+      releasePage2 = resolve;
+    });
+
+    try {
+      await renderPage();
+      const canvas = await signingCanvas();
+      fireEvent.click(await enabledButton('Poproś pad o podpis'));
+      await consumeStarted;
+
+      vi.mocked(renderSourcePage).mockImplementationOnce(async (...args) => {
+        await page2Gate;
+        return defaultRender(...args);
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Następna/u }));
+      await waitFor(() => expect(canvas).toHaveAttribute('aria-busy', 'true'));
+
+      releaseConsume?.();
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+
+      releasePage2?.();
+      await signingCanvas();
+
+      expect(await screen.findByText('Wybrany odcisk: strona 2')).toBeVisible();
+    } finally {
+      releaseConsume?.();
+      releasePage2?.();
+    }
+  });
+
+  it('materializes private pad strokes when consume resolves before the request response', async () => {
+    const requestId = '66666666-6666-4666-8666-666666666666';
+    const createdAt = new Date().toISOString();
+    let consumeCalls = 0;
+    let markConsumeStarted: (() => void) | undefined;
+    const consumeStarted = new Promise<void>((resolve) => {
+      markConsumeStarted = resolve;
+    });
+    let markRequestStarted: (() => void) | undefined;
+    const requestStarted = new Promise<void>((resolve) => {
+      markRequestStarted = resolve;
+    });
+    let releaseRequest: (() => void) | undefined;
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    let storedStrokes: ReturnType<typeof makePrivateSubmittedStrokes> | null = null;
+    server.use(
+      http.get('/api/pad-sessions/active', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            session: {
+              id: SHARED_SESSION_ID,
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: 'private',
+              status: 'active',
+              createdAt,
+              expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
+              lastPolledAt: new Date().toISOString(),
+              currentRequest: null,
+            },
+          },
+        }),
+      ),
+      http.post('/api/pad-sessions/:sessionId/request', async () => {
+        storedStrokes = makePrivateSubmittedStrokes(requestId);
+        markRequestStarted?.();
+        await requestGate;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            request: { requestId, documentTitle: document.title },
+          },
+        });
+      }),
+      http.post('/api/pad-sessions/:sessionId/consume', async () => {
+        consumeCalls += 1;
+        if (consumeCalls === 1) {
+          markConsumeStarted?.();
+          await requestStarted;
+        }
+        const submittedStrokes = storedStrokes;
+        storedStrokes = null;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            submittedStrokes,
+            lastPolledAt: new Date().toISOString(),
+          },
+        });
+      }),
+    );
+
+    try {
+      await renderPage();
+      await signingCanvas();
+      await consumeStarted;
+
+      fireEvent.click(await enabledButton('Poproś pad o podpis'));
+      await requestStarted;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+
+      releaseRequest?.();
+      expect(await screen.findByText('Wybrany odcisk: strona 1')).toBeVisible();
+    } finally {
+      markRequestStarted?.();
+      releaseRequest?.();
+    }
+  });
+
+  it('drops stale private pad strokes after switching documents during an in-flight poll', async () => {
+    const requestId = '66666666-6666-4666-8666-666666666666';
+    const createdAt = new Date().toISOString();
+    let storedStrokes: ReturnType<typeof makePrivateSubmittedStrokes> | null = null;
+    let markConsumeStarted: (() => void) | undefined;
+    const consumeStarted = new Promise<void>((resolve) => {
+      markConsumeStarted = resolve;
+    });
+    let releaseConsume: (() => void) | undefined;
+    const consumeGate = new Promise<void>((resolve) => {
+      releaseConsume = resolve;
+    });
+    server.use(
+      http.get('/api/pad-sessions/active', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            session: {
+              id: SHARED_SESSION_ID,
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: 'private',
+              status: 'active',
+              createdAt,
+              expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
+              lastPolledAt: new Date().toISOString(),
+              currentRequest: null,
+            },
+          },
+        }),
+      ),
+      http.post('/api/pad-sessions/:sessionId/request', () => {
+        storedStrokes = makePrivateSubmittedStrokes(requestId);
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            request: { requestId, documentTitle: document.title },
+          },
+        });
+      }),
+      http.post('/api/pad-sessions/:sessionId/consume', async () => {
+        if (storedStrokes) {
+          markConsumeStarted?.();
+          await consumeGate;
+        }
+        const submittedStrokes = storedStrokes;
+        storedStrokes = null;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            submittedStrokes,
+            lastPolledAt: new Date().toISOString(),
+          },
+        });
+      }),
+      http.get('/api/documents/33333333-3333-4333-8333-333333333333', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            document: {
+              ...document,
+              id: '33333333-3333-4333-8333-333333333333',
+              title: 'Druga umowa',
+              files: [
+                {
+                  ...sourceFile,
+                  id: '44444444-4444-4444-8444-444444444444',
+                  documentId: '33333333-3333-4333-8333-333333333333',
+                },
+              ],
+            },
+          },
+        }),
+      ),
+      http.get(
+        '/api/documents/33333333-3333-4333-8333-333333333333/files/44444444-4444-4444-8444-444444444444/content',
+        () =>
+          new HttpResponse(new Uint8Array([37, 80, 68, 70]), {
+            headers: { 'content-type': 'application/pdf' },
+          }),
+      ),
+    );
+
+    try {
+      await renderPage(
+        `/app/documents/${DOCUMENT_ID}/sign/${SOURCE_ID}?tryb=masowe&kolejka=33333333-3333-4333-8333-333333333333&pliki=44444444-4444-4444-8444-444444444444&podpisane=0&pominiete=0&razem=2`,
+      );
+      await signingCanvas();
+      fireEvent.click(await enabledButton('Poproś pad o podpis'));
+      await consumeStarted;
+
+      fireEvent.click(await enabledButton('Dalej'));
+      expect(await screen.findByRole('heading', { name: 'Druga umowa' })).toBeVisible();
+      await signingCanvas();
+
+      releaseConsume?.();
+      await enabledButton('Poproś pad o podpis');
+      expect(screen.queryByText(/Wybrany odcisk/u)).not.toBeInTheDocument();
+    } finally {
+      releaseConsume?.();
+    }
+  });
+
+  it('shares an existing active pad session when Pad QR is clicked before state mirrors the query', async () => {
+    let releaseDiscovery: (() => void) | undefined;
+    const discoveryGate = new Promise<void>((resolve) => {
+      releaseDiscovery = resolve;
+    });
+    let createCalls = 0;
+    let shareCalls = 0;
+    let sessionMode: 'private' | 'shared' = 'private';
+    installEmptySharedPadHandlers();
+    server.use(
+      http.get('/api/pad-sessions/active', async () => {
+        await discoveryGate;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            session: {
+              id: SHARED_SESSION_ID,
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: sessionMode,
+              status: 'active',
+              createdAt: '2026-08-04T10:00:00.000Z',
+              expiresAt: '2099-08-04T14:00:00.000Z',
+              lastPolledAt: null,
+              currentRequest: null,
+              currentDocument: null,
+            },
+          },
+        });
+      }),
+      http.post('/api/pad-sessions', () => {
+        createCalls += 1;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            secret: 'new_secret',
+            session: {
+              id: '99999999-9999-4999-8999-999999999999',
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: 'shared',
+              status: 'active',
+              createdAt: '2026-08-04T10:00:00.000Z',
+              expiresAt: '2099-08-04T14:00:00.000Z',
+              lastPolledAt: null,
+              currentRequest: null,
+              currentDocument: null,
+            },
+          },
+        });
+      }),
+      http.post('/api/pad-sessions/:sessionId/share', () => {
+        shareCalls += 1;
+        sessionMode = 'shared';
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            session: {
+              id: SHARED_SESSION_ID,
+              tenantId: 'tenant-1',
+              createdBy: 'user-owner',
+              mode: 'shared',
+              status: 'active',
+              createdAt: '2026-08-04T10:00:00.000Z',
+              expiresAt: '2099-08-04T14:00:00.000Z',
+              lastPolledAt: null,
+              currentRequest: null,
+              currentDocument: null,
+            },
+          },
+        });
+      }),
+    );
+
+    await renderPage();
+    const button = await screen.findByRole('button', { name: 'Pad QR' });
+    expect(button).toBeDisabled();
+
+    let clicked = false;
+    const observer = new MutationObserver(() => {
+      if (!clicked && !button.hasAttribute('disabled')) {
+        clicked = true;
+        observer.disconnect();
+        button.click();
+      }
+    });
+    observer.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+    try {
+      releaseDiscovery?.();
+      expect(await screen.findByRole('dialog', { name: 'Pad QR' })).toBeVisible();
+      expect(await screen.findByRole('img', { name: 'Kod QR pada podpisu' })).toBeVisible();
+      expect(clicked).toBe(true);
+      expect(shareCalls).toBe(1);
+      expect(createCalls).toBe(0);
+    } finally {
+      observer.disconnect();
+      releaseDiscovery?.();
+    }
   });
 
   it('captures pointer strokes and supports undo, pointercancel and clear', async () => {
