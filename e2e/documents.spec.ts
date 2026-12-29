@@ -397,6 +397,15 @@ const expectReviewPdfFitsViewport = async (page: Page) => {
     .toBe('fits');
 };
 
+const expectDraftFilters = async (page: Page, title: string) => {
+  await expect
+    .poll(() => {
+      const { searchParams } = new URL(page.url());
+      return { q: searchParams.get('q'), szkice: searchParams.get('szkice') };
+    })
+    .toEqual({ q: title, szkice: 'true' });
+};
+
 const placeMassSignature = async (
   page: Page,
   points: Array<{ x: number; y: number }>,
@@ -762,8 +771,7 @@ test('keeps draft filters after approving a draft and returning to the list', as
   await page.getByRole('rowheader', { name: title, exact: true }).click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expect(page.getByText('Szkic. Dokument jest widoczny')).toBeVisible();
-  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(title);
-  await expect.poll(() => new URL(page.url()).searchParams.get('szkice')).toBe('true');
+  await expectDraftFilters(page, title);
 
   await page.getByRole('button', { name: 'Zatwierdź' }).click();
   await expect(page.getByText('Szkic. Dokument jest widoczny')).toBeHidden();
@@ -772,8 +780,7 @@ test('keeps draft filters after approving a draft and returning to the list', as
   await expect(page.getByLabel('Szukaj po tytule')).toHaveValue(title);
   await expect(page.getByLabel('Szkice')).toContainText('Tylko szkice');
   await expect(page.getByRole('heading', { name: 'Brak wyników dla tych filtrów' })).toBeVisible();
-  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(title);
-  await expect.poll(() => new URL(page.url()).searchParams.get('szkice')).toBe('true');
+  await expectDraftFilters(page, title);
   expect(created.data.document.id.length).toBeGreaterThan(0);
 
   const bulkPrefix = `Szkice bulk e2e ${stamp}`;
@@ -1019,9 +1026,11 @@ test('mass signing can receive a signature from a QR pad browser context', async
     await expect(page.getByText('Podpisano 1')).toBeVisible();
     await closeActivePadSession(page);
   } finally {
-    await hostPadPage?.close();
-    await padContext?.close();
-    await cleanupActivePadSession(page);
+    await Promise.allSettled([
+      hostPadPage?.close(),
+      padContext?.close(),
+      cleanupActivePadSession(page),
+    ]);
   }
 });
 
