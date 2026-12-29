@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { collectDiff, collectTree, globMatches, main, parsePolicy, publicFindings, scanLines } from './oss-hygiene.js';
 import type { Detector, Policy } from './oss-hygiene.js';
+import { partitionChange } from './oss-hygiene-review.js';
 
 const policy: Policy = { detectors: {}, pathRules: [], allowlist: [] };
 const ip = (parts: number[]) => parts.join('.');
@@ -30,15 +31,35 @@ const runCli = (args: string[], options: { cwd?: string; input?: string; env?: N
     env: options.env ?? { ...process.env, OSS_HYGIENE_PRIVATE_TERMS: '' },
   });
 
-function run(root: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+function run(root: string, args: string[], env?: NodeJS.ProcessEnv): string {
+  const result = spawnSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...env },
+  });
   if (result.status !== 0) throw new Error('Fixture Git command failed');
   return result.stdout.trim();
 }
 
-const save = (root: string, message: string) => {
+type CommitIdentity = {
+  authorName?: string;
+  authorEmail?: string;
+  committerName?: string;
+  committerEmail?: string;
+};
+
+const save = (root: string, message: string, identity: CommitIdentity = {}) => {
   run(root, ['add', '.']);
-  run(root, ['-c', 'user.name=Example', '-c', 'user.email=user@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', message]);
+  run(
+    root,
+    ['-c', 'user.name=Example', '-c', 'user.email=user@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', message],
+    {
+      GIT_AUTHOR_NAME: identity.authorName ?? 'Example',
+      GIT_AUTHOR_EMAIL: identity.authorEmail ?? 'user@example.com',
+      GIT_COMMITTER_NAME: identity.committerName ?? 'Example',
+      GIT_COMMITTER_EMAIL: identity.committerEmail ?? 'user@example.com',
+    },
+  );
   return run(root, ['rev-parse', 'HEAD']);
 };
 
@@ -485,6 +506,109 @@ describe('OSS hygiene Git data boundary', () => {
     const change = collectDiff(root, base, base, JSON.stringify({ title: endpoint, body: `Notes:\n${publicAddress}\n${token}\ntoken\t${token}` }));
     const findings = scanLines(change.lines, policy);
     expect(findings.map((finding) => [finding.line, finding.detector])).toEqual(expect.arrayContaining([[1, 'address-host'], [3, 'ipv4'], [4, 'credential'], [5, 'credential']]));
+  });
+
+  const identityRulePolicy = parsePolicy({ ...policy, pathRules: [{ glob: '<commit-identities>', message: 'Synthetic rule.' }] });
+
+  it('reports a machine-derived commit author with masked evidence', () => {
+    const tailnetHost = ['host', 'synthetic-net', 'ts', 'net'].join('.');
+    const badAuthorRepo = repository();
+    writeFileSync(join(badAuthorRepo.root, 'sample.txt'), 'https://example.com\n');
+    const badAuthorEmail = `user@${tailnetHost}`;
+    const badAuthorHead = save(badAuthorRepo.root, 'Generic author fixture', {
+      authorName: 'Example',
+      authorEmail: badAuthorEmail,
+      committerName: 'Example',
+      committerEmail: 'user@example.com',
+    });
+    const badAuthorChange = collectDiff(badAuthorRepo.root, badAuthorRepo.base, badAuthorHead);
+    const badAuthorFindings = scanLines(badAuthorChange.lines, policy);
+    expect(badAuthorFindings).toEqual([
+      { path: '<commit-identities>', line: 2, detector: 'tailnet-host', evidence: `${tailnetHost.slice(0, 4)}…` },
+    ]);
+    expect(JSON.stringify(badAuthorFindings)).not.toContain(tailnetHost);
+    const cliText = runCli(['--diff', badAuthorRepo.base, badAuthorHead], { cwd: badAuthorRepo.root });
+    expect(cliText.status, cliText.stderr).toBe(1);
+    expect(cliText.stdout).toContain(`"<commit-identities>":2 tailnet-host ${tailnetHost.slice(0, 4)}…`);
+    expect(cliText.stdout).not.toContain(tailnetHost);
+    expect(cliText.stdout).not.toContain(badAuthorEmail);
+  });
+
+  it('reports a machine-derived committer behind a clean author and a mailmap', () => {
+    const providerHost = ['vps-deadbeef', 'vps', 'ovh', 'net'].join('.');
+    const badCommitterRepo = repository();
+    writeFileSync(join(badCommitterRepo.root, '.mailmap'), `Example <user@example.com> <user@${sharedAddress}>\n`);
+    const badCommitterBase = save(badCommitterRepo.root, 'Add mailmap fixture');
+    writeFileSync(join(badCommitterRepo.root, 'sample.txt'), 'https://example.com\n');
+    const badCommitterHead = save(badCommitterRepo.root, 'Generic committer fixture', {
+      authorName: 'Example Person',
+      authorEmail: 'person@example.com',
+      committerName: providerHost,
+      committerEmail: `user@${sharedAddress}`,
+    });
+    const badCommitterFindings = scanLines(collectDiff(badCommitterRepo.root, badCommitterBase, badCommitterHead).lines, policy);
+    expect(badCommitterFindings).toEqual([
+      { path: '<commit-identities>', line: 3, detector: 'provider-host', evidence: `${providerHost.slice(0, 4)}…` },
+      { path: '<commit-identities>', line: 4, detector: 'shared-ipv4', evidence: `${sharedAddress.slice(0, 4)}…` },
+    ]);
+  });
+
+  it('applies the remaining network detectors to intermediate commit identities', () => {
+    const ipv6Address = ['2606', '4700', '4700', '', '1111'].join(':');
+    const otherNetworkRepo = repository();
+    writeFileSync(join(otherNetworkRepo.root, 'sample.txt'), 'https://example.com\n');
+    save(otherNetworkRepo.root, 'Address host identity', { authorEmail: `user@${endpoint}`, committerEmail: `user@[${ipv6Address}]` });
+    writeFileSync(join(otherNetworkRepo.root, 'sample.txt'), 'https://example.org\n');
+    const otherNetworkHead = save(otherNetworkRepo.root, 'Clean follow-up commit', {
+      authorName: 'Example Person',
+      authorEmail: 'person@example.com',
+      committerName: 'GitHub',
+      committerEmail: 'noreply@github.com',
+    });
+    expect(
+      scanLines(collectDiff(otherNetworkRepo.root, otherNetworkRepo.base, otherNetworkHead).lines, policy)
+        .map((finding) => [finding.path, finding.detector]),
+    ).toEqual(expect.arrayContaining([
+      ['<commit-identities>', 'address-host'],
+      ['<commit-identities>', 'ipv4'],
+      ['<commit-identities>', 'ipv6'],
+    ]));
+  });
+
+  it('accepts ordinary identities and keeps them out of the AI input', () => {
+    const cleanRepo = repository();
+    writeFileSync(join(cleanRepo.root, 'sample.txt'), 'https://example.org\n');
+    const cleanHead = save(cleanRepo.root, 'Generic contribution', {
+      authorName: 'Example Person',
+      authorEmail: 'person@example.org',
+      committerName: 'github-actions[bot]',
+      committerEmail: '41898282+github-actions[bot]@users.noreply.github.com',
+    });
+    const cleanChange = collectDiff(cleanRepo.root, cleanRepo.base, cleanHead);
+    expect(scanLines(cleanChange.lines, identityRulePolicy, 'Example Person|person@example\\.org')).toEqual([]);
+    expect(scanLines([
+      { path: '<commit-identities>', line: 1, text: `${reference} ${syntheticHome}/work/ ghp_${'a'.repeat(36)}`, identity: true },
+    ], identityRulePolicy, 'synthetic')).toEqual([]);
+
+    const defaultRepo = repository();
+    writeFileSync(join(defaultRepo.root, 'sample.txt'), 'https://example.org\n');
+    const defaultHead = save(defaultRepo.root, 'Generic contribution');
+    const defaultChange = collectDiff(defaultRepo.root, defaultRepo.base, defaultHead);
+    const cleanParts = partitionChange(cleanChange);
+    expect(cleanParts).toEqual(partitionChange(defaultChange));
+    const serializedParts = JSON.stringify(cleanParts);
+    expect(serializedParts).not.toContain('<commit-identities>');
+    expect(serializedParts).not.toContain('person@example.org');
+    expect(serializedParts).not.toContain('users.noreply.github.com');
+  });
+
+  it('scans a repository file named like the identity pseudo-path with every detector', () => {
+    const spoofRepo = repository();
+    writeFileSync(join(spoofRepo.root, '<commit-identities>'), `${reference}\n${syntheticHome}/work/\n`);
+    const spoofHead = save(spoofRepo.root, 'Add file with pseudo-path name');
+    expect(scanLines(collectDiff(spoofRepo.root, spoofRepo.base, spoofHead).lines, identityRulePolicy, 'synthetic-vault').map((finding) => finding.detector)).toEqual(
+      expect.arrayContaining(['forbidden-path', 'secret-reference', 'home-path', 'private-term']),
+    );
   });
 
   it('supports CLI text mode, GITHUB_OUTPUT, stdin, private-term summary and usage errors', () => {
