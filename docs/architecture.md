@@ -1132,7 +1132,11 @@ code.
 - `TenantSettingsRepository`: tenant-scoped signature-record retention, PDF-seal
   enablement and declared/actual date policy.
 - `SignatureRecordRepository`: signing-session stamp data and PDF-seal evidence,
-  listed by document.
+  listed by document. The signing page awaits the record request before automatic
+  navigation after saving the PDF. A failed record request shows a notice and
+  still allows navigation; closing the tab can still interrupt the request.
+  This deliberately reverses the August 10 choice to keep records off the
+  signing critical path.
 - `PdfSealPort`: vendor-contained PAdES/CMS signing selected from environment
   credentials in server composition.
 - `PdfSealVerificationPort`: read-only PAdES/CMS verification for stored document
