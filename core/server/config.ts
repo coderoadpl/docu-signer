@@ -161,7 +161,7 @@ export const databaseEnvSchema = z.object({
 
 const seedAdminEnvFields = {
   SEED_ADMIN1_EMAIL: z.email().optional(),
-  SEED_ADMIN1_PASSWORD: z.string().min(8).optional(),
+  SEED_ADMIN1_PASSWORD: z.string().min(8).max(128).optional(),
 };
 
 interface SeedAdminEnv {
