@@ -41,7 +41,10 @@ full-screen Polish signing view renders one page at a time, captures pen,
 touch or mouse strokes, and lets the user undo, clear, move and resize the
 signature. Saving flattens the ink into the selected PDF page in the browser
 and uploads `<source>-podpisany.pdf` as a new `signed-digital` file; the source
-is never replaced. Signature ink is not stored separately or reused. The same
+is never replaced. When the tenant's signature-record setting is enabled, each
+signing session stores its signature ink bound to that document so its
+signatures can be re-flattened onto a corrected source; stored ink is never
+offered for reuse on another document. The same
 signing view can open **Pad QR**; a logged-in phone or tablet at `/pad/{sessionId}`
 becomes a blank signing pad for that desktop session, with the secret kept in
 the URL fragment and sent to the API only as a header.

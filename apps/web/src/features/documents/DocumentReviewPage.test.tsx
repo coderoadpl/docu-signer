@@ -426,4 +426,126 @@ describe('DocumentReviewPage', () => {
       'blob:review-image',
     );
   });
+
+  it('serializes page renders and skips superseded intermediate fit-box updates', async () => {
+    let activeRenders = 0;
+    let maxConcurrentRenders = 0;
+    let releaseFirstRender: (() => void) | undefined;
+    const firstRenderGate = new Promise<void>((resolve) => {
+      releaseFirstRender = resolve;
+    });
+    let currentBounds = new DOMRect(0, 0, 800, 600);
+    const elementBounds = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => currentBounds);
+
+    const renderedFitBoxes: Array<{ width: number; height: number } | undefined> = [];
+    vi.mocked(renderSourcePage).mockImplementation(
+      async (_pdf, _pageNumber, canvas: HTMLCanvasElement, fitBox) => {
+        activeRenders += 1;
+        maxConcurrentRenders = Math.max(maxConcurrentRenders, activeRenders);
+        renderedFitBoxes.push(fitBox);
+        if (renderedFitBoxes.length === 1) {
+          await firstRenderGate;
+        }
+        activeRenders -= 1;
+        canvas.width = 400;
+        canvas.height = 600;
+        return {
+          cssWidth: 200,
+          cssHeight: 300,
+          backingWidth: 400,
+          backingHeight: 600,
+          devicePixelRatio: 2,
+          viewportTransform: [1, 0, 0, -1, 0, 300] as const,
+        };
+      },
+    );
+
+    try {
+      const { unmount } = await renderPage(
+        `/app/documents/${DOCUMENT_ID}/review?kolejka=${DOCUMENT_ID}`,
+      );
+      await waitFor(() => expect(renderedFitBoxes).toHaveLength(1));
+      expect(renderedFitBoxes[0]).toEqual({ width: 800, height: 600 });
+
+      currentBounds = new DOMRect(0, 0, 900, 650);
+      fireEvent(window, new Event('resize'));
+      currentBounds = new DOMRect(0, 0, 1000, 700);
+      fireEvent(window, new Event('resize'));
+
+      await Promise.resolve();
+      expect(renderedFitBoxes).toHaveLength(1);
+      expect(maxConcurrentRenders).toBe(1);
+
+      releaseFirstRender?.();
+
+      await waitFor(() => expect(renderedFitBoxes).toHaveLength(2));
+      expect(renderedFitBoxes).toEqual([
+        { width: 800, height: 600 },
+        { width: 1000, height: 700 },
+      ]);
+      expect(maxConcurrentRenders).toBe(1);
+      unmount();
+    } finally {
+      releaseFirstRender?.();
+      elementBounds.mockRestore();
+    }
+  });
+
+  it('renders on a new canvas while the previous canvas is still rendering', async () => {
+    server.use(
+      http.get(`/api/documents/${DOCUMENT_ID}`, () =>
+        HttpResponse.json({ ok: true, data: { document: signedDocument } }),
+      ),
+      http.get(`/api/documents/${DOCUMENT_ID}/files/${SIGNED_ID}/content`, () =>
+        new HttpResponse(new Uint8Array([37, 80, 68, 70]), {
+          headers: { 'content-type': 'application/pdf' },
+        }),
+      ),
+    );
+    const elementBounds = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const rendered = {
+      cssWidth: 200,
+      cssHeight: 300,
+      backingWidth: 400,
+      backingHeight: 600,
+      devicePixelRatio: 2,
+      viewportTransform: [1, 0, 0, -1, 0, 300] as const,
+    };
+    const releases: Array<() => void> = [];
+    const canvases: HTMLCanvasElement[] = [];
+    vi.mocked(renderSourcePage).mockImplementation(async (_pdf, _pageNumber, canvas) => {
+      canvases.push(canvas);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return { ...rendered, viewportTransform: [...rendered.viewportTransform] };
+    });
+
+    try {
+      await renderPage(`/app/documents/${DOCUMENT_ID}/review?kolejka=${DOCUMENT_ID}`);
+      await waitFor(() => expect(canvases).toHaveLength(1));
+
+      await userEvent.click(screen.getByRole('button', { name: 'Edycja' }));
+      expect(await screen.findByRole('button', { name: 'Edycja', pressed: true })).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: 'Źródło' }));
+
+      await waitFor(() => expect(canvases).toHaveLength(2));
+      expect(canvases[1]).not.toBe(canvases[0]);
+      expect(screen.getByLabelText('Ładowanie podglądu pliku')).toBeVisible();
+
+      releases[0]?.();
+      await Promise.resolve();
+      expect(screen.getByLabelText('Ładowanie podglądu pliku')).toBeVisible();
+
+      releases[1]?.();
+      await waitFor(() =>
+        expect(screen.queryByLabelText('Ładowanie podglądu pliku')).not.toBeInTheDocument(),
+      );
+    } finally {
+      releases.forEach((release) => release());
+      elementBounds.mockRestore();
+    }
+  });
 });
