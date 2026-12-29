@@ -17,6 +17,7 @@ import {
   signatureRecordsProbeResult,
   verifySealBytes,
   type PasswordPromptInput,
+  type PasswordPromptInputEnd,
   type PasswordPromptOutput,
 } from './main.js';
 
@@ -561,6 +562,7 @@ describe('stdin password normalization', () => {
 describe('hidden password prompt', () => {
   const fakeTty = () => {
     const listeners: Array<(chunk: Buffer) => void> = [];
+    const endListeners = new Map<PasswordPromptInputEnd, () => void>();
     const rawModes: boolean[] = [];
     const written: string[] = [];
     const input: PasswordPromptInput = {
@@ -576,6 +578,12 @@ describe('hidden password prompt', () => {
         const index = listeners.indexOf(listener);
         if (index >= 0) listeners.splice(index, 1);
       },
+      once: (event, listener) => {
+        endListeners.set(event, listener);
+      },
+      removeListener: (event) => {
+        endListeners.delete(event);
+      },
     };
     const output: PasswordPromptOutput = {
       write: (text) => {
@@ -586,7 +594,9 @@ describe('hidden password prompt', () => {
       const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       for (const listener of [...listeners]) listener(bytes);
     };
-    return { input, output, rawModes, written, type };
+    const end = (event: PasswordPromptInputEnd) => endListeners.get(event)?.();
+    const listenerCount = () => listeners.length + endListeners.size;
+    return { input, output, rawModes, written, type, end, listenerCount };
   };
 
   it('resolves the typed password on Enter without echoing it and restores raw mode', async () => {
@@ -618,6 +628,54 @@ describe('hidden password prompt', () => {
     await expect(pending).rejects.toThrow('password prompt aborted');
     expect(tty.written).toEqual(['Password: ', '\n']);
     expect(tty.rawModes).toEqual([true, false]);
+  });
+
+  it.each(['end', 'close', 'error'] as const)(
+    'rejects and restores the terminal mode when the input emits %s',
+    async (event) => {
+      const tty = fakeTty();
+      const pending = readHiddenPassword(tty.input, tty.output);
+      tty.type('ab');
+      tty.end(event);
+
+      await expect(pending).rejects.toThrow('password prompt input closed');
+      expect(tty.rawModes).toEqual([true, false]);
+      expect(tty.listenerCount()).toBe(0);
+    },
+  );
+
+  it('restores the terminal mode when reading cannot start', async () => {
+    const tty = fakeTty();
+    const pending = readHiddenPassword(
+      {
+        ...tty.input,
+        resume: () => {
+          throw new Error('unavailable');
+        },
+      },
+      tty.output,
+    );
+
+    await expect(pending).rejects.toThrow('password prompt could not start');
+    expect(tty.rawModes).toEqual([true, false]);
+    expect(tty.listenerCount()).toBe(0);
+  });
+
+  it('rejects when the terminal mode cannot be restored', async () => {
+    const tty = fakeTty();
+    const pending = readHiddenPassword(
+      {
+        ...tty.input,
+        setRawMode: (mode) => {
+          if (!mode) throw new Error('unavailable');
+        },
+      },
+      tty.output,
+    );
+    tty.type('secret\r');
+
+    await expect(pending).rejects.toThrow('password prompt could not restore the terminal');
+    expect(tty.listenerCount()).toBe(0);
   });
 
   it('reassembles multi-byte characters split across chunks', async () => {

@@ -126,12 +126,16 @@ interface LoginActionCtx {
 }
 export const normalizeStdinPassword = (value: string): string => value.replace(/\r?\n$/, '');
 
+const PASSWORD_PROMPT_INPUT_ENDS = ['end', 'close', 'error'] as const;
+export type PasswordPromptInputEnd = (typeof PASSWORD_PROMPT_INPUT_ENDS)[number];
 export interface PasswordPromptInput {
   setRawMode: (mode: boolean) => void;
   resume: () => void;
   pause: () => void;
   on: (event: 'data', listener: (chunk: Buffer) => void) => void;
   off: (event: 'data', listener: (chunk: Buffer) => void) => void;
+  once: (event: PasswordPromptInputEnd, listener: () => void) => void;
+  removeListener: (event: PasswordPromptInputEnd, listener: () => void) => void;
 }
 export interface PasswordPromptOutput {
   write: (text: string) => void;
@@ -145,13 +149,25 @@ export const readHiddenPassword = (
     const decoder = new StringDecoder('utf8');
     let value = '';
     let escapeState: 'none' | 'esc' | 'csi' | 'ss3' = 'none';
+    let finished = false;
     const finish = (error?: Error) => {
+      if (finished) return;
+      finished = true;
       input.off('data', onData);
-      input.setRawMode(false);
-      input.pause();
-      output.write('\n');
+      for (const event of PASSWORD_PROMPT_INPUT_ENDS) input.removeListener(event, onInputEnd);
+      try {
+        input.setRawMode(false);
+        input.pause();
+        output.write('\n');
+      } catch {
+        reject(new Error('password prompt could not restore the terminal'));
+        return;
+      }
       if (error === undefined) resolvePassword(value);
       else reject(error);
+    };
+    const onInputEnd = () => {
+      finish(new Error('password prompt input closed'));
     };
     const onData = (chunk: Buffer) => {
       for (const char of decoder.write(chunk)) {
@@ -187,10 +203,15 @@ export const readHiddenPassword = (
         value += char;
       }
     };
-    output.write('Password: ');
-    input.setRawMode(true);
-    input.resume();
-    input.on('data', onData);
+    try {
+      output.write('Password: ');
+      for (const event of PASSWORD_PROMPT_INPUT_ENDS) input.once(event, onInputEnd);
+      input.on('data', onData);
+      input.setRawMode(true);
+      input.resume();
+    } catch {
+      finish(new Error('password prompt could not start'));
+    }
   });
 
 const promptForLoginPassword = async (json: boolean): Promise<string | undefined> => {
