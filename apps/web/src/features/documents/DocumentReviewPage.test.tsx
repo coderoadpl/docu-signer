@@ -426,4 +426,70 @@ describe('DocumentReviewPage', () => {
       'blob:review-image',
     );
   });
+
+  it('serializes page renders and skips superseded intermediate fit-box updates', async () => {
+    let activeRenders = 0;
+    let maxConcurrentRenders = 0;
+    let releaseFirstRender: (() => void) | undefined;
+    const firstRenderGate = new Promise<void>((resolve) => {
+      releaseFirstRender = resolve;
+    });
+    let currentBounds = new DOMRect(0, 0, 800, 600);
+    const elementBounds = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => currentBounds);
+
+    const renderedFitBoxes: Array<{ width: number; height: number } | undefined> = [];
+    vi.mocked(renderSourcePage).mockImplementation(
+      async (_pdf, _pageNumber, canvas: HTMLCanvasElement, fitBox) => {
+        activeRenders += 1;
+        maxConcurrentRenders = Math.max(maxConcurrentRenders, activeRenders);
+        renderedFitBoxes.push(fitBox);
+        if (renderedFitBoxes.length === 1) {
+          await firstRenderGate;
+        }
+        activeRenders -= 1;
+        canvas.width = 400;
+        canvas.height = 600;
+        return {
+          cssWidth: 200,
+          cssHeight: 300,
+          backingWidth: 400,
+          backingHeight: 600,
+          devicePixelRatio: 2,
+          viewportTransform: [1, 0, 0, -1, 0, 300] as const,
+        };
+      },
+    );
+
+    try {
+      const { unmount } = await renderPage(
+        `/app/documents/${DOCUMENT_ID}/review?kolejka=${DOCUMENT_ID}`,
+      );
+      await waitFor(() => expect(renderedFitBoxes).toHaveLength(1));
+      expect(renderedFitBoxes[0]).toEqual({ width: 800, height: 600 });
+
+      currentBounds = new DOMRect(0, 0, 900, 650);
+      fireEvent(window, new Event('resize'));
+      currentBounds = new DOMRect(0, 0, 1000, 700);
+      fireEvent(window, new Event('resize'));
+
+      await Promise.resolve();
+      expect(renderedFitBoxes).toHaveLength(1);
+      expect(maxConcurrentRenders).toBe(1);
+
+      releaseFirstRender?.();
+
+      await waitFor(() => expect(renderedFitBoxes).toHaveLength(2));
+      expect(renderedFitBoxes).toEqual([
+        { width: 800, height: 600 },
+        { width: 1000, height: 700 },
+      ]);
+      expect(maxConcurrentRenders).toBe(1);
+      unmount();
+    } finally {
+      releaseFirstRender?.();
+      elementBounds.mockRestore();
+    }
+  });
 });

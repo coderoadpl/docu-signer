@@ -39,10 +39,16 @@ export const InvitationsSection = () => {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<StaffRole>('admin');
   const [shownLink, setShownLink] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   const copyLink = async (url: string) => {
     setShownLink(url);
-    await navigator.clipboard?.writeText(url);
+    setCopyError(null);
+    try {
+      await navigator.clipboard?.writeText(url);
+    } catch (error: unknown) {
+      setCopyError(invitationManagementErrorText(error));
+    }
   };
 
   const create = useMutation({
@@ -107,7 +113,10 @@ export const InvitationsSection = () => {
         <Button
           variant="contained"
           disabled={create.isPending || email.trim().length === 0}
-          onClick={() => create.mutate({ email, role })}
+          onClick={() => {
+            setCopyError(null);
+            create.mutate({ email, role });
+          }}
           sx={{ alignSelf: { sm: 'flex-end' } }}
         >
           {create.isPending ? 'Wysyłanie…' : 'Wyślij zaproszenie'}
@@ -128,9 +137,9 @@ export const InvitationsSection = () => {
           </Stack>
         </Alert>
       ) : null}
-      {create.isError || regenerate.isError ? (
+      {create.isError || regenerate.isError || copyError !== null ? (
         <Alert severity="error" sx={{ mt: '0.8rem' }}>
-          {invitationManagementErrorText(create.error ?? regenerate.error)}
+          {copyError ?? invitationManagementErrorText(create.error ?? regenerate.error)}
         </Alert>
       ) : null}
       {invitations.isError ? (
@@ -148,7 +157,10 @@ export const InvitationsSection = () => {
                   <Button
                     size="small"
                     disabled={regenerate.isPending}
-                    onClick={() => regenerate.mutate({ email: invitation.email, role: invitation.role })}
+                    onClick={() => {
+                      setCopyError(null);
+                      regenerate.mutate({ email: invitation.email, role: invitation.role });
+                    }}
                   >
                     Skopiuj link
                   </Button>

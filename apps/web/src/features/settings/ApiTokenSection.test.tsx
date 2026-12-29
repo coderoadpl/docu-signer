@@ -88,4 +88,43 @@ describe('ApiTokenSection', () => {
     );
     expect(await within(row).findByText('Odwołany')).toBeInTheDocument();
   });
+
+  it('surfaces clipboard rejection errors without unhandled rejections', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const writeText = vi.fn(async () => {
+      throw new Error('Brak dostępu do schowka');
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    server.use(
+      http.get('/api/api-tokens', () =>
+        HttpResponse.json({ ok: true, data: { apiTokens: [] } }),
+      ),
+      http.post('/api/api-tokens', () =>
+        HttpResponse.json({
+          ok: true,
+          data: { apiToken: token, value: 'pat_clip_fail' },
+        }),
+      ),
+    );
+
+    try {
+      renderWithProviders(<ApiTokenSection />);
+
+      await userEvent.type(screen.getByLabelText('Nazwa tokenu'), 'Importer');
+      await userEvent.click(screen.getByRole('button', { name: 'Utwórz token' }));
+      expect(await screen.findByLabelText('Wartość tokenu')).toHaveValue('pat_clip_fail');
+
+      await userEvent.click(screen.getByRole('button', { name: 'Kopiuj' }));
+
+      expect(await screen.findByText('Brak dostępu do schowka')).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledWith('pat_clip_fail');
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

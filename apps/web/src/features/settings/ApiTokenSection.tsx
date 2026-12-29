@@ -58,6 +58,7 @@ export const ApiTokenSection = () => {
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<ApiTokenScope[]>(['read']);
   const [createdValue, setCreatedValue] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   const apiTokens = useQuery(apiTokenActions.apiTokens);
@@ -86,8 +87,17 @@ export const ApiTokenSection = () => {
         : current.filter((selected) => selected !== scope),
     );
   };
+  const copyToken = async (value: string) => {
+    setCopyError(null);
+    try {
+      await navigator.clipboard?.writeText(value);
+    } catch (error: unknown) {
+      setCopyError(errorText(error));
+    }
+  };
   const submit = () => {
     setCreatedValue(null);
+    setCopyError(null);
     create.mutate({ name: name.trim(), scopes });
   };
 
@@ -158,7 +168,7 @@ export const ApiTokenSection = () => {
                 <Button
                   variant="outlined"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(createdValue);
+                    void copyToken(createdValue);
                   }}
                 >
                   Kopiuj
@@ -167,7 +177,9 @@ export const ApiTokenSection = () => {
             </Stack>
           </Alert>
         ) : null}
-        {create.isError ? <Alert severity="error">{errorText(create.error)}</Alert> : null}
+        {create.isError || copyError !== null ? (
+          <Alert severity="error">{copyError ?? errorText(create.error)}</Alert>
+        ) : null}
       </Stack>
 
       {apiTokens.isPending ? (

@@ -156,4 +156,64 @@ describe('InvitationsSection', () => {
     await userEvent.click(within(ownerRow).getByRole('button', { name: 'Skopiuj link' }));
     expect(await screen.findByText('Nie udało się odnowić linku')).toBeInTheDocument();
   });
+
+  it('surfaces clipboard rejection errors without unhandled rejections', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const writeText = vi.fn(async () => {
+      throw new Error('Brak dostępu do schowka');
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    let rows: Invitation[] = [];
+    const createdInvitation: Invitation = {
+      ...pending,
+      id: '33333333-3333-4333-8333-333333333333',
+      email: 'kasia@example.com',
+    };
+    server.use(
+      http.get('*/api/config', () => HttpResponse.json({
+        ok: true,
+        data: { googleEnabled: false, passwordResetEnabled: true, emailConfigured: true },
+      })),
+      http.get('*/api/invitations', () =>
+        HttpResponse.json({ ok: true, data: { invitations: rows } }),
+      ),
+      http.post('*/api/invitations', () => {
+        rows = [createdInvitation];
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            invitation: createdInvitation,
+            url: 'https://podpisy.example.com/zaproszenie/clip-fail',
+            emailSent: true,
+          },
+        });
+      }),
+    );
+
+    try {
+      renderWithProviders(<InvitationsSection />);
+
+      await userEvent.type(screen.getByLabelText('Adres e-mail'), 'kasia@example.com');
+      await userEvent.click(screen.getByRole('button', { name: 'Wyślij zaproszenie' }));
+
+      expect(await screen.findByLabelText('Link zaproszenia')).toHaveValue(
+        'https://podpisy.example.com/zaproszenie/clip-fail',
+      );
+      expect(await screen.findByText('Brak dostępu do schowka')).toBeInTheDocument();
+      expect(await screen.findByText('kasia@example.com')).toBeInTheDocument();
+
+      const [shownLinkCopy] = screen.getAllByRole('button', { name: 'Skopiuj link' });
+      if (!shownLinkCopy) throw new Error('Missing shown-link copy button');
+      await userEvent.click(shownLinkCopy);
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+      expect(screen.getByText('Brak dostępu do schowka')).toBeInTheDocument();
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
