@@ -611,6 +611,28 @@ describe('hidden password prompt', () => {
     expect(tty.rawModes).toEqual([true, false]);
   });
 
+  it('disables echo before showing the prompt', async () => {
+    const tty = fakeTty();
+    const steps: string[] = [];
+    const pending = readHiddenPassword(
+      {
+        ...tty.input,
+        setRawMode: (mode) => {
+          steps.push(mode ? 'raw' : 'cooked');
+        },
+      },
+      {
+        write: (text) => {
+          steps.push(text);
+        },
+      },
+    );
+    tty.type('secret\r');
+
+    await expect(pending).resolves.toBe('secret');
+    expect(steps).toEqual(['raw', 'Password: ', 'cooked', '\n']);
+  });
+
   it('treats Ctrl-D as submit so the terminal habit still works', async () => {
     const tty = fakeTty();
     const pending = readHiddenPassword(tty.input, tty.output);

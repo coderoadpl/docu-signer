@@ -204,10 +204,10 @@ export const readHiddenPassword = (
       }
     };
     try {
-      output.write('Password: ');
+      input.setRawMode(true);
       for (const event of PASSWORD_PROMPT_INPUT_ENDS) input.once(event, onInputEnd);
       input.on('data', onData);
-      input.setRawMode(true);
+      output.write('Password: ');
       input.resume();
     } catch {
       finish(new Error('password prompt could not start'));
