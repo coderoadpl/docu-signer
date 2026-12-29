@@ -9,6 +9,7 @@ import {
   selectPasswordResetEnabled,
   selectPdfSealCredentials,
   selectStoragePort,
+  selectTrustedOrigins,
 } from './composition.js';
 import type { Env } from './env.js';
 
@@ -160,5 +161,27 @@ describe('selectPdfSealCredentials', () => {
       base64: 'bundle',
       passphrase: 'passphrase',
     });
+  });
+});
+
+describe('selectTrustedOrigins', () => {
+  it('lists a verified subdomain literally, with and without the server port', () => {
+    const origins = selectTrustedOrigins(env({}), [{ domain: 'default.localhost' }]);
+    expect(origins).toContain('http://default.localhost:47100');
+    expect(origins).toContain('http://default.localhost');
+    expect(origins).toContain('https://default.localhost');
+  });
+
+  it('adds no port variant for a verified domain outside the base domain', () => {
+    const origins = selectTrustedOrigins(env({}), [{ domain: 'archive.example.com' }]);
+    expect(origins.filter((origin) => origin.includes('archive.example.com'))).toEqual([
+      'https://archive.example.com',
+      'http://archive.example.com',
+    ]);
+  });
+
+  it('lists no literal subdomain that is not a verified domain', () => {
+    const origins = selectTrustedOrigins(env({}), []);
+    expect(origins.filter((origin) => !origin.includes('*'))).toEqual(['http://localhost:47100']);
   });
 });

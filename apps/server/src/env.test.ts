@@ -229,6 +229,17 @@ describe('config subsets', () => {
     ).toBe(false);
   });
 
+  it('rejects a seed admin password longer than sign-in accepts', () => {
+    const parse = (length: number) =>
+      deploySeedEnvSchema.safeParse({
+        DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
+        SEED_ADMIN1_EMAIL: 'admin@example.com',
+        SEED_ADMIN1_PASSWORD: 'x'.repeat(length),
+      }).success;
+    expect(parse(128)).toBe(true);
+    expect(parse(129)).toBe(false);
+  });
+
   it('the observability subset defaults the service name and leaves endpoints unset', () => {
     const parsed = observabilityEnvSchema.parse({});
     expect(parsed.OTEL_SERVICE_NAME).toBe('agentproofarch-server');
