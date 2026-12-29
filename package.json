@@ -87,7 +87,7 @@
     "fflate": "^0.8.3",
     "hono": "^4.13.28",
     "node-forge": "1.4.4",
-    "nodemailer": "^9.0.3",
+    "nodemailer": "^10.1.4",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.2.108",
     "perfect-freehand": "1.2.3",
