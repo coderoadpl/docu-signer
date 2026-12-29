@@ -170,7 +170,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # Chromium all specs + WebKit documents over the real stack
 ```
 
-<!--count:config-regression-->61<!--/count--> config-regression probes guard the
+<!--count:config-regression-->63<!--/count--> config-regression probes guard the
 covered boundary rules — most feed a violating fixture and
 assert the gate still goes red, a few are structural rule-presence checks rather
 than fixture-feeding probes — so you can't silently delete one of those rules and

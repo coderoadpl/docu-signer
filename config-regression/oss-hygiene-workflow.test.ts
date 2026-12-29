@@ -17,6 +17,7 @@ import {
   INPUT_BYTE_CAP,
   main as reviewMain,
   partitionChange,
+  PATCH_BUNDLE_BYTES,
   safeVerdictReport,
 } from '../scripts/oss-hygiene-review.js';
 import type { Change } from '../scripts/oss-hygiene.js';
@@ -346,6 +347,46 @@ describe('OSS hygiene fail-closed verdicts and readable inputs', () => {
     const valid = change.paths.at(-1) ?? '';
     const verdict = JSON.stringify({ findings: [{ path: valid, kind: 'credential' }, { path: 'unrelated.txt', kind: 'credential' }] });
     expect(safeVerdictReport(verdict, change.paths)).toBe(`credential: ${valid}\ncredential: &lt;unverified-path&gt;`);
+  });
+
+  it('bundles small patches so a wide change stays within the model turn budget', () => {
+    const change = changeFixture(
+      Array.from({ length: 80 }, (_, index) => ({
+        path: `docs/wide-${String(index)}.txt`,
+        content: `diff --git a b\n@@ -0,0 +1 @@\n+entry ${String(index)}${index % 2 ? '' : '\n'}`,
+      })),
+    );
+    const [part, ...rest] = partitionChange(change);
+    expect(rest).toHaveLength(0);
+    const patches = part?.files.filter((file) => file.name.startsWith('patches/')) ?? [];
+    expect(patches).toHaveLength(1);
+    expect(part?.paths).toEqual(change.paths);
+    for (const patch of change.patches) {
+      expect(patches[0]?.content).toContain(`Path: ${JSON.stringify(patch.path)}\n${patch.content}`);
+    }
+    expect(patches[0]?.content.match(/^Path: /gm)).toHaveLength(80);
+  });
+
+  it('keeps every patch file listed in the index and bounded unless one patch is larger', () => {
+    const change = changeFixture(
+      Array.from({ length: 30 }, (_, index) => ({
+        path: `docs/mixed-${String(index)}.txt`,
+        content: `diff --git a b\n@@ -0,0 +1,900 @@\n${'+generic content\n'.repeat(index % 5 ? 300 : 2500)}`,
+      })),
+    );
+    const parts = partitionChange(change);
+    const seen = parts.flatMap((part) => part.files.filter((file) => file.name.startsWith('patches/')));
+    for (const part of parts) {
+      for (const file of part.files.slice(1)) {
+        expect(part.files[0]?.content).toContain(`${file.name}\t${String(Buffer.byteLength(file.content))} bytes`);
+      }
+      expect(new Set(part.files.map((file) => file.name)).size).toBe(part.files.length);
+    }
+    for (const file of seen) {
+      const bundled = file.content.match(/^Path: /gm) ?? [];
+      if (bundled.length > 1) expect(Buffer.byteLength(file.content)).toBeLessThanOrEqual(PATCH_BUNDLE_BYTES);
+    }
+    expect(seen.map((file) => file.content).join('').match(/^\+generic content$/gm)).toHaveLength(6 * 2500 + 24 * 300);
   });
 
   it('splits oversized per-path hunks and fails closed above eight parts', () => {
