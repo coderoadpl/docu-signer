@@ -629,6 +629,21 @@ describe('hidden password prompt', () => {
     await expect(pending).resolves.toBe('zażółć');
   });
 
+  it('lets Ctrl-C abort after a lone escape', async () => {
+    const tty = fakeTty();
+    const pending = readHiddenPassword(tty.input, tty.output);
+    tty.type('ab\u001b\u0003');
+    await expect(pending).rejects.toThrow('password prompt aborted');
+    expect(tty.rawModes).toEqual([true, false]);
+  });
+
+  it('ignores SS3 function keys and removes a complete Unicode code point', async () => {
+    const tty = fakeTty();
+    const pending = readHiddenPassword(tty.input, tty.output);
+    tty.type('ab\u001bOP😀\u007fc\r');
+    await expect(pending).resolves.toBe('abc');
+  });
+
   it('ignores escape sequences and other control characters', async () => {
     const tty = fakeTty();
     const pending = readHiddenPassword(tty.input, tty.output);

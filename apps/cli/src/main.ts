@@ -144,7 +144,7 @@ export const readHiddenPassword = (
   new Promise((resolvePassword, reject) => {
     const decoder = new StringDecoder('utf8');
     let value = '';
-    let escapeState: 'none' | 'esc' | 'csi' = 'none';
+    let escapeState: 'none' | 'esc' | 'csi' | 'ss3' = 'none';
     const finish = (error?: Error) => {
       input.off('data', onData);
       input.setRawMode(false);
@@ -155,18 +155,6 @@ export const readHiddenPassword = (
     };
     const onData = (chunk: Buffer) => {
       for (const char of decoder.write(chunk)) {
-        if (escapeState === 'csi') {
-          if (char >= '\u0040' && char <= '\u007e') escapeState = 'none';
-          continue;
-        }
-        if (escapeState === 'esc') {
-          escapeState = char === '[' ? 'csi' : 'none';
-          continue;
-        }
-        if (char === '\u001b') {
-          escapeState = 'esc';
-          continue;
-        }
         if (char === '\u0003') {
           finish(new Error('password prompt aborted'));
           return;
@@ -175,8 +163,24 @@ export const readHiddenPassword = (
           finish();
           return;
         }
+        if (escapeState === 'ss3') {
+          escapeState = 'none';
+          continue;
+        }
+        if (escapeState === 'csi') {
+          if (char >= '\u0040' && char <= '\u007e') escapeState = 'none';
+          continue;
+        }
+        if (escapeState === 'esc') {
+          escapeState = char === '[' ? 'csi' : char === 'O' ? 'ss3' : 'none';
+          continue;
+        }
+        if (char === '\u001b') {
+          escapeState = 'esc';
+          continue;
+        }
         if (char === '\u007f' || char === '\b') {
-          value = value.slice(0, -1);
+          value = Array.from(value).slice(0, -1).join('');
           continue;
         }
         if (char < '\u0020') continue;
