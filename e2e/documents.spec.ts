@@ -16,6 +16,37 @@ const documentCreateResponseSchema = z.object({
     document: z.object({ id: z.string() }),
   }),
 });
+const activePadSessionResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({
+    session: z.object({ id: z.string() }).nullable(),
+  }),
+});
+
+const closeActivePadSession = async (page: Page) => {
+  const active = await page.request.get('/api/pad-sessions/active');
+  expect(active.ok()).toBe(true);
+  const parsed = activePadSessionResponseSchema.parse(await active.json());
+  if (!parsed.data.session) return;
+  const closed = await page.request.post(
+    `/api/pad-sessions/${parsed.data.session.id}/close`,
+  );
+  expect(closed.ok()).toBe(true);
+  const after = await page.request.get('/api/pad-sessions/active');
+  expect(after.ok()).toBe(true);
+  expect(activePadSessionResponseSchema.parse(await after.json()).data.session).toBeNull();
+};
+
+const cleanupActivePadSession = async (page: Page) => {
+  if (page.isClosed()) return;
+  const active = await page.request.get('/api/pad-sessions/active').catch(() => null);
+  if (!active?.ok()) return;
+  const parsed = activePadSessionResponseSchema.safeParse(await active.json().catch(() => null));
+  if (!parsed.success || !parsed.data.data.session) return;
+  await page.request
+    .post(`/api/pad-sessions/${parsed.data.data.session.id}/close`)
+    .catch(() => undefined);
+};
 
 const validPdfBuffer = async () => {
   const pdf = await PDFDocument.create();
@@ -166,10 +197,14 @@ const useSignaturePad = async (
   const canvas = dialog.getByRole('application', {
     name: 'Powierzchnia do złożenia podpisu',
   });
+  await expect(canvas).toBeVisible();
   const before = await canvasInkState(canvas);
   await drawOnCanvas(page, canvas, points);
   await expectCanvasInkGrew(canvas, before);
-  await dialog.getByRole('button', { name: 'Użyj podpisu' }).click();
+  const applyButton = dialog.getByRole('button', { name: 'Użyj podpisu' });
+  await expect(applyButton).toBeEnabled();
+  await applyButton.click();
+  await expect(dialog).toBeHidden();
 };
 
 const enterPolishDate = async (container: Locator, label: string, value: string) => {
@@ -287,12 +322,14 @@ const placeSignaturePadStroke = async ({
   const pageCanvas = page.getByRole('application', {
     name: 'Powierzchnia do rysowania podpisu',
   });
+  await expect(pageCanvas).toBeVisible();
   const pageBefore = await canvasInkState(pageCanvas);
   await page.getByRole('button', { name: 'Złóż podpis' }).click();
   const dialog = page.getByRole('dialog', { name: 'Złóż podpis' });
   const padCanvas = dialog.getByRole('application', {
     name: 'Powierzchnia do złożenia podpisu',
   });
+  await expect(padCanvas).toBeVisible();
   const padBefore = await canvasInkState(padCanvas);
   await dispatchPointerStroke({ canvas: padCanvas, pointerType, points });
   await expectCanvasInkGrew(padCanvas, padBefore);
@@ -347,14 +384,17 @@ const expectReviewPdfFitsViewport = async (page: Page) => {
   const viewport = page.viewportSize();
   if (!viewport) throw new Error('Missing PDF review viewport');
   await expect
-    .poll(async () => (await canvas.boundingBox())?.height ?? 0)
-    .toBeGreaterThan(viewport.height * 0.5);
-  const box = await canvas.boundingBox();
-  if (!box) throw new Error('Missing PDF review bounds');
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.y).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
-  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 1);
+    .poll(async () => {
+      const box = await canvas.boundingBox();
+      if (!box) return 'missing';
+      if (box.height <= viewport.height * 0.5) return `height:${box.height}`;
+      if (box.x < 0 || box.y < 0) return `origin:${box.x},${box.y}`;
+      if (box.x + box.width > viewport.width + 1 || box.y + box.height > viewport.height + 1) {
+        return `overflow:${box.x + box.width}x${box.y + box.height}`;
+      }
+      return 'fits';
+    })
+    .toBe('fits');
 };
 
 const placeMassSignature = async (
@@ -366,10 +406,13 @@ const placeMassSignature = async (
   const canvas = dialog.getByRole('application', {
     name: 'Powierzchnia do złożenia podpisu',
   });
+  await expect(canvas).toBeVisible();
   const before = await canvasInkState(canvas);
   await drawOnCanvas(page, canvas, points);
   await expectCanvasInkGrew(canvas, before);
-  await dialog.getByRole('button', { name: 'Użyj podpisu' }).click();
+  const applyButton = dialog.getByRole('button', { name: 'Użyj podpisu' });
+  await expect(applyButton).toBeEnabled();
+  await applyButton.click();
   await expect(dialog).toBeHidden();
 };
 
@@ -377,16 +420,26 @@ const dragSelectedStampLong = async (page: Page) => {
   const canvas = page.getByRole('application', {
     name: 'Powierzchnia do rysowania podpisu',
   });
-  const before = await canvasInkState(canvas, 256);
-  if (!before.inkBounds) throw new Error('Missing stamp ink before drag');
+  await expect(canvas).toBeVisible();
+  let polledBefore: Awaited<ReturnType<typeof canvasInkState>> | undefined;
+  await expect
+    .poll(async () => {
+      const state = await canvasInkState(canvas, 256);
+      if (state.inkBounds) polledBefore = state;
+      return state.pixels;
+    })
+    .toBeGreaterThan(0);
+  if (!polledBefore?.inkBounds) throw new Error('Missing stamp ink before drag');
+  const before = polledBefore;
+  const beforeInkBounds = polledBefore.inkBounds;
   const start = {
     x:
       before.bounds.x +
-      ((before.inkBounds.left + before.inkBounds.right) / 2 / before.width) *
+      ((beforeInkBounds.left + beforeInkBounds.right) / 2 / before.width) *
         before.bounds.width,
     y:
       before.bounds.y +
-      ((before.inkBounds.top + before.inkBounds.bottom) / 2 / before.height) *
+      ((beforeInkBounds.top + beforeInkBounds.bottom) / 2 / before.height) *
         before.bounds.height,
   };
   const target = {
@@ -437,7 +490,7 @@ const dragSelectedStampLong = async (page: Page) => {
   });
   await expect
     .poll(async () => (await canvasInkState(canvas, 256)).inkBounds?.left ?? before.width)
-    .toBeLessThan(before.inkBounds.left - before.width * 0.2);
+    .toBeLessThan(beforeInkBounds.left - before.width * 0.2);
 };
 
 const signIn = async (page: Page) => {
@@ -709,9 +762,8 @@ test('keeps draft filters after approving a draft and returning to the list', as
   await page.getByRole('rowheader', { name: title, exact: true }).click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expect(page.getByText('Szkic. Dokument jest widoczny')).toBeVisible();
-  let searchParams = new URL(page.url()).searchParams;
-  expect(searchParams.get('q')).toBe(title);
-  expect(searchParams.get('szkice')).toBe('true');
+  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(title);
+  await expect.poll(() => new URL(page.url()).searchParams.get('szkice')).toBe('true');
 
   await page.getByRole('button', { name: 'Zatwierdź' }).click();
   await expect(page.getByText('Szkic. Dokument jest widoczny')).toBeHidden();
@@ -720,9 +772,8 @@ test('keeps draft filters after approving a draft and returning to the list', as
   await expect(page.getByLabel('Szukaj po tytule')).toHaveValue(title);
   await expect(page.getByLabel('Szkice')).toContainText('Tylko szkice');
   await expect(page.getByRole('heading', { name: 'Brak wyników dla tych filtrów' })).toBeVisible();
-  searchParams = new URL(page.url()).searchParams;
-  expect(searchParams.get('q')).toBe(title);
-  expect(searchParams.get('szkice')).toBe('true');
+  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(title);
+  await expect.poll(() => new URL(page.url()).searchParams.get('szkice')).toBe('true');
   expect(created.data.document.id.length).toBeGreaterThan(0);
 
   const bulkPrefix = `Szkice bulk e2e ${stamp}`;
@@ -870,14 +921,8 @@ test('mass signing can receive a signature from a QR pad browser context', async
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expectReviewPdfFitsViewport(page);
 
-  await page.getByRole('button', { name: 'Pad QR' }).click();
-  await expect(page.getByRole('dialog', { name: 'Pad QR' })).toBeVisible();
-  await expect(page.getByText('Może dołączyć każde konto organizacji.')).toBeVisible();
-  await productPassScreenshot(page, 'e-qr-modal-shared-copy.png');
-  await page.getByRole('button', { name: 'Schowaj kod QR' }).click();
-  await expect(page.getByRole('dialog', { name: 'Pad QR' })).toBeHidden();
-
   const submitFromPad = async (padPage: Page, offset: number) => {
+    await padPage.bringToFront();
     const padCanvas = padPage.getByRole('application', {
       name: 'Powierzchnia pada do podpisu',
     });
@@ -891,13 +936,33 @@ test('mass signing can receive a signature from a QR pad browser context', async
         { x: 0.74, y: 0.4 + offset },
       ],
     });
-    await expect(padPage.getByRole('button', { name: 'Zatwierdź' })).toBeEnabled();
-    await padPage.getByRole('button', { name: 'Zatwierdź' }).click();
+    const submitButton = padPage.getByRole('button', { name: 'Zatwierdź' });
+    await expect(submitButton).toBeEnabled();
+    const submitResponsePromise = padPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/api\/pad-sessions\/[^/]+\/submit$/u.test(new URL(response.url()).pathname),
+    );
+    await submitButton.click();
+    const submitResponse = await submitResponsePromise;
+    expect(submitResponse.ok()).toBe(true);
+    await expect(submitButton).toBeDisabled();
   };
 
-  const hostPadPage = await page.context().newPage();
-  const padContext = await browser.newContext({ viewport: { width: 834, height: 720 } });
+  let hostPadPage: Page | undefined;
+  let padContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
   try {
+    await page.getByRole('button', { name: 'Pad QR' }).click();
+    await expect(page.getByRole('dialog', { name: 'Pad QR' })).toBeVisible();
+    await expect(page.getByText('Może dołączyć każde konto organizacji.')).toBeVisible();
+    await productPassScreenshot(page, 'e-qr-modal-shared-copy.png');
+    await page.getByRole('button', { name: 'Schowaj kod QR' }).click();
+    await expect(page.getByRole('dialog', { name: 'Pad QR' })).toBeHidden();
+
+    hostPadPage = await page.context().newPage();
+    padContext = await browser.newContext({ viewport: { width: 834, height: 720 } });
+
+    await hostPadPage.bringToFront();
     await hostPadPage.setViewportSize({ width: 834, height: 720 });
     await hostPadPage.goto('/app');
     await hostPadPage.getByRole('button', { name: 'Tryb pada' }).click();
@@ -905,10 +970,12 @@ test('mass signing can receive a signature from a QR pad browser context', async
       hostPadPage.getByRole('heading', { name: 'Możesz złożyć podpis' }),
     ).toBeVisible();
     await submitFromPad(hostPadPage, 0);
+    await page.bringToFront();
     await expect(page.getByRole('button', { name: 'Podpisy: Demo User (1)' })).toBeVisible();
     await hostPadPage.close();
 
     const guestPadPage = await padContext.newPage();
+    await guestPadPage.bringToFront();
     await signInWithMagicLink(guestPadPage);
     await guestPadPage.getByRole('button', { name: 'Tryb pada' }).click();
     await expect(
@@ -920,6 +987,9 @@ test('mass signing can receive a signature from a QR pad browser context', async
     await expect(page.getByText('Pad połączony')).toBeVisible();
     await submitFromPad(guestPadPage, 0.02);
     await page.bringToFront();
+    await expect(
+      page.getByRole('button', { name: 'Podpisy: Demo User (1) · Magic Link User (1)' }),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Poproś pad o podpis' }).click();
     await guestPadPage.bringToFront();
     await expect(guestPadPage.getByText('Prośba o podpis')).toBeVisible();
@@ -947,9 +1017,11 @@ test('mass signing can receive a signature from a QR pad browser context', async
     await page.getByRole('button', { name: 'Odrzuć i przejdź dalej' }).click();
     await expect(page.getByRole('heading', { name: 'Podsumowanie' })).toBeVisible();
     await expect(page.getByText('Podpisano 1')).toBeVisible();
+    await closeActivePadSession(page);
   } finally {
-    await hostPadPage.close();
-    await padContext.close();
+    await hostPadPage?.close();
+    await padContext?.close();
+    await cleanupActivePadSession(page);
   }
 });
 
