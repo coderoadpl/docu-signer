@@ -734,8 +734,8 @@ describe('hidden password prompt', () => {
 });
 
 describe('login without password flags', () => {
-  it('fails with a clear error when stdin is not a TTY', () => {
-    const result = run('--json', 'login', '--email', 'demo@example.com');
+  it('fails with a clear error when stdin is not a TTY', async () => {
+    const result = await run('--json', 'login', '--email', 'demo@example.com');
     expect(result.status).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: false,
