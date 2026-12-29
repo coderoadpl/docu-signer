@@ -33,6 +33,7 @@ import {
   type DocumentWithFiles,
   type PadParticipant,
   type PadQueuedSubmission,
+  type PadSession,
   type PadSubmittedStrokes,
 } from '#core/domain/index.js';
 
@@ -178,12 +179,78 @@ interface RemotePadSession {
   fulfilledTargetKey: string | null;
 }
 
+type ActiveRemotePadSession = Pick<
+  PadSession,
+  'id' | 'mode' | 'lastPolledAt' | 'currentRequest'
+>;
+
+type PendingRemoteStrokes =
+  | {
+      kind: 'private';
+      sessionId: string;
+      strokes: PadSubmittedStrokes;
+    }
+  | {
+      kind: 'shared';
+      sessionId: string;
+      submission: PadQueuedSubmission;
+    };
+
+interface RemotePadPollSnapshot {
+  activeSigningTargetKey: string;
+  canAcceptPrivateStrokes: boolean;
+  hasPendingRemoteStrokes: boolean;
+  mode: 'private' | 'shared';
+  pollingAllowed: boolean;
+  requestPending: boolean;
+}
+
 const REMOTE_PAD_POLL_MS = 1200;
 
 const padUrlForSession = (sessionId: string, secret: string): string => {
   if (!secret) return `${window.location.origin}/pad/${encodeURIComponent(sessionId)}`;
   // WHY: the pad secret lives in the fragment so normal HTTP requests and server logs never receive it.
   return `${window.location.origin}/pad/${encodeURIComponent(sessionId)}#s=${encodeURIComponent(secret)}`;
+};
+
+const newerIsoTimestamp = (a: string | null, b: string | null): string | null => {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Date.parse(a) >= Date.parse(b) ? a : b;
+};
+
+const mergeRemotePadSession = (
+  current: RemotePadSession | undefined,
+  session: ActiveRemotePadSession,
+  activeSigningTargetKey: string,
+): RemotePadSession => {
+  if (current?.id === session.id) {
+    const nextPendingRequestId =
+      current.pendingRequestId ?? session.currentRequest?.requestId ?? null;
+    return {
+      ...current,
+      mode: current.mode === 'shared' ? 'shared' : session.mode,
+      lastPolledAt: newerIsoTimestamp(current.lastPolledAt, session.lastPolledAt),
+      pendingRequestId: nextPendingRequestId,
+      pendingTargetKey:
+        current.pendingRequestId !== null
+          ? current.pendingTargetKey
+          : nextPendingRequestId !== null
+            ? activeSigningTargetKey
+            : null,
+    };
+  }
+  const pendingRequestId = session.currentRequest?.requestId ?? null;
+  return {
+    id: session.id,
+    url: padUrlForSession(session.id, ''),
+    mode: session.mode,
+    lastPolledAt: session.lastPolledAt,
+    participants: [],
+    pendingRequestId,
+    pendingTargetKey: pendingRequestId !== null ? activeSigningTargetKey : null,
+    fulfilledTargetKey: null,
+  };
 };
 
 const remotePadConnected = (lastPolledAt: string | null): boolean =>
@@ -1020,16 +1087,22 @@ export const DocumentSigningPage = ({
   const consumeRemotePadStrokes = useMutation(actions.consumePadStrokes);
   const consumeRemotePadSubmission = useMutation(actions.consumePadSubmission);
   const closeRemotePadSessionMutation = useMutation(actions.closePadSession);
+  const requestRemotePadSignatureAsync = requestRemotePadSignature.mutateAsync;
+  const setRemotePadCurrentDocumentAsync = setRemotePadCurrentDocument.mutateAsync;
+  const consumeRemotePadStrokesAsync = consumeRemotePadStrokes.mutateAsync;
   const [committing, setCommitting] = useState(false);
   const [remotePadQrOpen, setRemotePadQrOpen] = useState(false);
   const [remotePadSession, setRemotePadSession] = useState<RemotePadSession>();
+  const [pendingRemoteStrokes, setPendingRemoteStrokes] =
+    useState<PendingRemoteStrokes>();
   const [remotePadQrDataUrl, setRemotePadQrDataUrl] = useState<string>();
   const [remotePadError, setRemotePadError] = useState<string>();
   const [autoPad, setAutoPad] = useState(false);
+  const [requestingRemotePad, setRequestingRemotePad] = useState(false);
   const [incomingSubmissions, setIncomingSubmissions] = useState<PadQueuedSubmission[]>([]);
   const [trayAnchor, setTrayAnchor] = useState<HTMLElement | null>(null);
   const [trayAdvanceConfirming, setTrayAdvanceConfirming] = useState(false);
-  const consumingRemotePadRef = useRef(false);
+  const closedRemotePadSessionIdRef = useRef<string | undefined>(undefined);
   const requestingRemotePadRef = useRef(false);
   const syncedRemoteDocumentRef = useRef<string | undefined>(undefined);
 
@@ -1047,6 +1120,7 @@ export const DocumentSigningPage = ({
   const sequenceTotal = signingSearch.razem ?? 0;
   const listSearch = documentsSearchFromSigningSearch(signingSearch);
   const activeSigningTargetKey = `${documentId}:${fileId}`;
+  const activeSigningTargetKeyRef = useRef(activeSigningTargetKey);
   const activeIncomingSubmissions = incomingSubmissions.filter(
     (submission) => submission.document.key === activeSigningTargetKey,
   );
@@ -1059,15 +1133,19 @@ export const DocumentSigningPage = ({
 
   const closeRemotePadSession = async () => {
     if (!remotePadSession) return;
+    const closedSessionId = remotePadSession.id;
     try {
-      await closeRemotePadSessionMutation.mutateAsync(remotePadSession.id);
+      await closeRemotePadSessionMutation.mutateAsync(closedSessionId);
     } catch (error) {
       setRemotePadError(
         error instanceof Error ? error.message : 'Nie udało się zakończyć sesji pada.',
       );
       return;
     }
+    closedRemotePadSessionIdRef.current = closedSessionId;
+    syncedRemoteDocumentRef.current = undefined;
     setRemotePadSession(undefined);
+    setPendingRemoteStrokes(undefined);
     setIncomingSubmissions([]);
     setTrayAnchor(null);
     setRemotePadQrDataUrl(undefined);
@@ -1084,6 +1162,10 @@ export const DocumentSigningPage = ({
   };
 
   useEffect(() => {
+    activeSigningTargetKeyRef.current = activeSigningTargetKey;
+  }, [activeSigningTargetKey]);
+
+  useEffect(() => {
     if (massStateValid) return;
     void navigate({
       to: '/app/documents',
@@ -1094,48 +1176,42 @@ export const DocumentSigningPage = ({
 
   useEffect(() => {
     const active = activeRemotePadSession.data?.session;
-    if (!active) return;
+    if (!active || active.id === closedRemotePadSessionIdRef.current) return;
+    const targetKey = activeSigningTargetKeyRef.current;
     setRemotePadSession((current) =>
-      current?.id === active.id
-        ? {
-            ...current,
-            mode: active.mode,
-            lastPolledAt: active.lastPolledAt,
-            pendingRequestId:
-              current.pendingRequestId ?? active.currentRequest?.requestId ?? null,
-          }
-        : {
-            id: active.id,
-            url: padUrlForSession(active.id, ''),
-            mode: active.mode,
-            lastPolledAt: active.lastPolledAt,
-            participants: [],
-            pendingRequestId: active.currentRequest?.requestId ?? null,
-            pendingTargetKey: null,
-            fulfilledTargetKey: null,
-          },
+      mergeRemotePadSession(current, active, targetKey),
     );
   }, [activeRemotePadSession.data?.session]);
 
   const openRemotePadQr = () => {
     setRemotePadQrOpen(true);
     setRemotePadError(undefined);
-    if (remotePadSession?.mode === 'shared') return;
+    const activeSession = activeRemotePadSession.data?.session;
+    const fallbackSession =
+      activeSession && activeSession.id !== closedRemotePadSessionIdRef.current
+        ? activeSession
+        : undefined;
+    const existingSession = remotePadSession ?? fallbackSession;
+    if (existingSession?.mode === 'shared') {
+      if (!remotePadSession && fallbackSession) {
+        setRemotePadSession((current) =>
+          mergeRemotePadSession(current, fallbackSession, activeSigningTargetKey),
+        );
+      }
+      return;
+    }
     if (shareRemotePadSession.isPending || createRemotePadSession.isPending) return;
-    if (remotePadSession) {
+    if (existingSession) {
       void shareRemotePadSession
-        .mutateAsync(remotePadSession.id)
+        .mutateAsync(existingSession.id)
         .then(({ session }) => {
+          if (closedRemotePadSessionIdRef.current === session.id) return;
           setRemotePadSession((current) =>
-            current?.id === session.id
-              ? {
-                  ...current,
-                  mode: session.mode,
-                  lastPolledAt: session.lastPolledAt,
-                  pendingRequestId:
-                    current.pendingRequestId ?? session.currentRequest?.requestId ?? null,
-                }
-              : current,
+            mergeRemotePadSession(
+              current,
+              session,
+              activeSigningTargetKeyRef.current,
+            ),
           );
           void queryClient.invalidateQueries(actions.activePadSessionInvalidates());
         })
@@ -1151,6 +1227,7 @@ export const DocumentSigningPage = ({
     void createRemotePadSession
       .mutateAsync('shared')
       .then(({ session, secret }) => {
+        closedRemotePadSessionIdRef.current = undefined;
         const url = padUrlForSession(session.id, secret);
         setRemotePadSession({
           id: session.id,
@@ -1198,25 +1275,31 @@ export const DocumentSigningPage = ({
     const syncKey = `${sessionId}:${activeSigningTargetKey}:${documentTitle}`;
     if (syncedRemoteDocumentRef.current === syncKey) return;
     syncedRemoteDocumentRef.current = syncKey;
-    void setRemotePadCurrentDocument
-      .mutateAsync({
-        sessionId,
-        document: { key: activeSigningTargetKey, title: documentTitle },
-      })
-      .catch((error: unknown) => {
+    let cancelled = false;
+    void setRemotePadCurrentDocumentAsync({
+      sessionId,
+      document: { key: activeSigningTargetKey, title: documentTitle },
+    }).catch((error: unknown) => {
+      if (syncedRemoteDocumentRef.current === syncKey) {
         syncedRemoteDocumentRef.current = undefined;
+      }
+      if (!cancelled) {
         setRemotePadError(
           error instanceof Error
             ? error.message
             : 'Nie udało się udostępnić dokumentu padom.',
         );
-      });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [
     activeSigningTargetKey,
     documentQuery.data?.document.title,
     remotePadSession?.id,
     remotePadSession?.mode,
-    setRemotePadCurrentDocument,
+    setRemotePadCurrentDocumentAsync,
   ]);
 
   const returnToList = () => {
@@ -1527,15 +1610,24 @@ export const DocumentSigningPage = ({
         sessionId,
         submissionId: submission.id,
       });
+      removeIncomingSubmission(submission.id);
+      setTrayAnchor(null);
+      if (consumed.submission.document.key !== activeSigningTargetKeyRef.current) {
+        return;
+      }
       const materialized = materializePadStrokes(
         remoteStrokesToInkStrokes(consumed.submission.strokes),
         consumed.submission.sourceSize,
         consumed.submission.contributedBy,
         consumed.submission.inkColor,
       );
-      if (!materialized) return;
-      removeIncomingSubmission(submission.id);
-      setTrayAnchor(null);
+      if (!materialized) {
+        setPendingRemoteStrokes({
+          kind: 'shared',
+          sessionId,
+          submission: consumed.submission,
+        });
+      }
     } catch (error) {
       setRemotePadError(
         error instanceof Error ? error.message : 'Nie udało się umieścić podpisu.',
@@ -1556,9 +1648,10 @@ export const DocumentSigningPage = ({
     const documentTitle = documentQuery.data?.document.title;
     if (!sessionId || !documentTitle || requestingRemotePadRef.current) return;
     requestingRemotePadRef.current = true;
+    setRequestingRemotePad(true);
     setRemotePadError(undefined);
     try {
-      const { request } = await requestRemotePadSignature.mutateAsync({
+      const { request } = await requestRemotePadSignatureAsync({
         sessionId,
         input: { documentTitle },
       });
@@ -1579,12 +1672,13 @@ export const DocumentSigningPage = ({
       );
     } finally {
       requestingRemotePadRef.current = false;
+      setRequestingRemotePad(false);
     }
   }, [
     activeSigningTargetKey,
     documentQuery.data?.document.title,
     remotePadSession?.id,
-    requestRemotePadSignature,
+    requestRemotePadSignatureAsync,
   ]);
 
   const isRemotePadConnected = remotePadConnected(
@@ -1596,75 +1690,186 @@ export const DocumentSigningPage = ({
     remotePadSession?.mode === 'shared' &&
     sharedPadConnected(remotePadSession.participants);
   const hasConnectedRemotePad = isRemotePadConnected || isSharedRemotePadConnected;
+  const pollingAllowed =
+    !massComplete &&
+    massStateValid &&
+    !sourceUpdateRequest.data?.request &&
+    signable;
+  const canAcceptPrivateStrokes = pageReady && pollingAllowed;
+  const remotePadPollRef = useRef<RemotePadPollSnapshot>({
+    activeSigningTargetKey: '',
+    canAcceptPrivateStrokes: false,
+    hasPendingRemoteStrokes: false,
+    mode: 'private',
+    pollingAllowed: false,
+    requestPending: false,
+  });
+
+  useEffect(() => {
+    remotePadPollRef.current = {
+      activeSigningTargetKey,
+      canAcceptPrivateStrokes,
+      hasPendingRemoteStrokes: pendingRemoteStrokes !== undefined,
+      mode: remotePadSession?.mode ?? 'private',
+      pollingAllowed,
+      requestPending: requestRemotePadSignature.isPending,
+    };
+  }, [
+    activeSigningTargetKey,
+    canAcceptPrivateStrokes,
+    pendingRemoteStrokes,
+    pollingAllowed,
+    remotePadSession?.mode,
+    requestRemotePadSignature.isPending,
+  ]);
 
   useEffect(() => {
     const sessionId = remotePadSession?.id;
     if (!sessionId) return;
+    let cancelled = false;
+    let inFlight = false;
     const interval = window.setInterval(() => {
-      if (consumingRemotePadRef.current) return;
-      consumingRemotePadRef.current = true;
-      void consumeRemotePadStrokes
-        .mutateAsync(sessionId)
+      if (inFlight) return;
+      const pollState = remotePadPollRef.current;
+      if (!pollState.pollingAllowed) return;
+      if (
+        pollState.mode === 'private' &&
+        (!pollState.canAcceptPrivateStrokes ||
+          pollState.hasPendingRemoteStrokes ||
+          pollState.requestPending ||
+          requestingRemotePadRef.current)
+      ) {
+        return;
+      }
+      inFlight = true;
+      void consumeRemotePadStrokesAsync(sessionId)
         .then(({ lastPolledAt, participants, submissions, submittedStrokes }) => {
-          setRemotePadSession((current) =>
-            current?.id === sessionId
-              ? { ...current, lastPolledAt, participants }
-              : current,
-          );
+          if (cancelled) return;
+          setRemotePadSession((current) => {
+            if (current?.id !== sessionId) return current;
+            const requestedSubmission =
+              current.pendingRequestId !== null
+                ? submissions.find(
+                    (submission) => submission.requestId === current.pendingRequestId,
+                  )
+                : undefined;
+            if (!requestedSubmission) {
+              return { ...current, lastPolledAt, participants };
+            }
+            return {
+              ...current,
+              lastPolledAt,
+              participants,
+              pendingRequestId: null,
+              pendingTargetKey: null,
+              fulfilledTargetKey:
+                current.pendingTargetKey ??
+                remotePadPollRef.current.activeSigningTargetKey,
+            };
+          });
           setIncomingSubmissions(submissions);
-          const requestedSubmission = submissions.find(
-            (submission) =>
-              submission.requestId !== null &&
-              submission.requestId === remotePadSession.pendingRequestId,
-          );
-          if (requestedSubmission) {
-            setRemotePadSession((current) =>
-              current?.id === sessionId
-                ? {
-                    ...current,
-                    pendingRequestId: null,
-                    pendingTargetKey: null,
-                    fulfilledTargetKey:
-                      current.pendingTargetKey ?? activeSigningTargetKey,
-                  }
-                : current,
-            );
-          }
           if (!submittedStrokes) return;
-          if (submittedStrokes.requestId !== remotePadSession.pendingRequestId) return;
-          const materialized = materializePadStrokes(
-            remoteStrokesToInkStrokes(submittedStrokes.strokes),
-            submittedStrokes.sourceSize,
-            submittedStrokes.contributedBy,
-            submittedStrokes.inkColor,
-          );
-          if (!materialized) return;
-          setRemotePadSession((current) =>
-            current?.id === sessionId
-              ? {
-                  ...current,
-                  pendingRequestId: null,
-                  pendingTargetKey: null,
-                  fulfilledTargetKey:
-                    current.pendingTargetKey ?? activeSigningTargetKey,
-                }
-              : current,
-          );
+          setPendingRemoteStrokes({
+            kind: 'private',
+            sessionId,
+            strokes: submittedStrokes,
+          });
         })
         .catch((error: unknown) => {
+          if (cancelled) return;
           setRemotePadError(error instanceof Error ? error.message : 'Nie udało się odebrać podpisu z pada.');
         })
         .finally(() => {
-          consumingRemotePadRef.current = false;
+          inFlight = false;
         });
     }, REMOTE_PAD_POLL_MS);
-    return () => window.clearInterval(interval);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [consumeRemotePadStrokesAsync, remotePadSession?.id]);
+
+  useEffect(() => {
+    if (!pendingRemoteStrokes) return;
+    if (!remotePadSession || remotePadSession.id !== pendingRemoteStrokes.sessionId) {
+      setPendingRemoteStrokes(undefined);
+      return;
+    }
+    if (pendingRemoteStrokes.kind === 'shared') {
+      if (pendingRemoteStrokes.submission.document.key !== activeSigningTargetKey) {
+        setPendingRemoteStrokes(undefined);
+        return;
+      }
+      if (!canAcceptPrivateStrokes) return;
+      const materialized = materializePadStrokes(
+        remoteStrokesToInkStrokes(pendingRemoteStrokes.submission.strokes),
+        pendingRemoteStrokes.submission.sourceSize,
+        pendingRemoteStrokes.submission.contributedBy,
+        pendingRemoteStrokes.submission.inkColor,
+      );
+      if (materialized) setPendingRemoteStrokes(undefined);
+      return;
+    }
+    const { strokes: submittedStrokes } = pendingRemoteStrokes;
+    const isPendingRequest =
+      remotePadSession.pendingRequestId === submittedStrokes.requestId;
+    if (!isPendingRequest) {
+      if (
+        requestingRemotePad ||
+        requestRemotePadSignature.isPending ||
+        requestingRemotePadRef.current
+      ) {
+        return;
+      }
+      setPendingRemoteStrokes(undefined);
+      return;
+    }
+    const targetMatches =
+      remotePadSession.pendingTargetKey === null ||
+      remotePadSession.pendingTargetKey === activeSigningTargetKey;
+    if (!targetMatches) {
+      setPendingRemoteStrokes(undefined);
+      setRemotePadSession((current) =>
+        current?.id === pendingRemoteStrokes.sessionId &&
+        current.pendingRequestId === submittedStrokes.requestId
+          ? {
+              ...current,
+              pendingRequestId: null,
+              pendingTargetKey: null,
+            }
+          : current,
+      );
+      return;
+    }
+    if (!canAcceptPrivateStrokes) return;
+    const materialized = materializePadStrokes(
+      remoteStrokesToInkStrokes(submittedStrokes.strokes),
+      submittedStrokes.sourceSize,
+      submittedStrokes.contributedBy,
+      submittedStrokes.inkColor,
+    );
+    if (!materialized) return;
+    setPendingRemoteStrokes(undefined);
+    setRemotePadSession((current) =>
+      current?.id === pendingRemoteStrokes.sessionId &&
+      current.pendingRequestId === submittedStrokes.requestId
+        ? {
+            ...current,
+            pendingRequestId: null,
+            pendingTargetKey: null,
+            fulfilledTargetKey:
+              current.pendingTargetKey ?? activeSigningTargetKey,
+          }
+        : current,
+    );
   }, [
-    consumeRemotePadStrokes,
     activeSigningTargetKey,
+    canAcceptPrivateStrokes,
     materializePadStrokes,
-    remotePadSession?.id,
-    remotePadSession?.pendingRequestId,
+    pendingRemoteStrokes,
+    remotePadSession,
+    requestRemotePadSignature.isPending,
+    requestingRemotePad,
   ]);
 
   useEffect(() => {
@@ -1674,6 +1879,7 @@ export const DocumentSigningPage = ({
       !pageReady ||
       !hasConnectedRemotePad ||
       !remotePadSession ||
+      pendingRemoteStrokes !== undefined ||
       (remotePadSession.pendingRequestId !== null &&
         (remotePadSession.pendingTargetKey === null ||
           remotePadSession.pendingTargetKey === activeSigningTargetKey)) ||
@@ -1689,6 +1895,7 @@ export const DocumentSigningPage = ({
     hasConnectedRemotePad,
     massMode,
     pageReady,
+    pendingRemoteStrokes,
     remotePadSession,
     requestRemotePadSignature.isPending,
     requestSignatureFromRemotePad,
