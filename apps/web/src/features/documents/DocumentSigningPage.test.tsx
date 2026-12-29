@@ -717,12 +717,11 @@ describe('DocumentSigningPage', () => {
 
   it('retries sharing the current document at the poll pace until it succeeds', async () => {
     installSharedTrayHandlers();
-    let syncCalls = 0;
-    let failing = true;
+    const syncCallTimes: number[] = [];
     server.use(
       http.post('/api/pad-sessions/:sessionId/document', () => {
-        syncCalls += 1;
-        return failing
+        syncCallTimes.push(performance.now());
+        return syncCallTimes.length < 3
           ? HttpResponse.json(
               { ok: false, error: { code: 'internal', message: 'Chwilowy błąd' } },
               { status: 500 },
@@ -732,15 +731,12 @@ describe('DocumentSigningPage', () => {
     );
     await renderPage();
     await signingCanvas();
-    await waitFor(() => expect(syncCalls).toBe(1));
+    await waitFor(() => expect(syncCallTimes).toHaveLength(3), { timeout: 10_000 });
+    const gaps = syncCallTimes.slice(1).map((time, index) => time - (syncCallTimes[index] ?? 0));
+    for (const gap of gaps) expect(gap).toBeGreaterThan(1000);
 
     await new Promise((resolve) => window.setTimeout(resolve, 1700));
-    expect(syncCalls).toBe(2);
-
-    failing = false;
-    await waitFor(() => expect(syncCalls).toBe(3), { timeout: 3000 });
-    await new Promise((resolve) => window.setTimeout(resolve, 1700));
-    expect(syncCalls).toBe(3);
+    expect(syncCallTimes).toHaveLength(3);
   }, 15_000);
 
   it('confirms before advancing with unplaced shared-tray signatures', async () => {
@@ -1077,6 +1073,7 @@ describe('DocumentSigningPage', () => {
       await new Promise((resolve) => window.setTimeout(resolve, 1450));
       expect(consumeCalls).toBeGreaterThanOrEqual(1);
       expect(storedStrokes).toBeNull();
+      expect(screen.getByRole('button', { name: 'Pad połączony' })).toBeVisible();
 
       releasePage?.();
       await signingCanvas();
