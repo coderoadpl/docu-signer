@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -47,11 +47,51 @@ const createBunShimDir = () => {
   return binDir;
 };
 
+const SUBPROCESS_TEST_TIMEOUT_MS = 15_000;
+
+interface ProcessResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+const runProcess = (
+  command: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {},
+): Promise<ProcessResult> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    if (options.input !== undefined) {
+      child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EPIPE') reject(error);
+      });
+      child.stdin?.end(options.input);
+    }
+    child.on('error', reject);
+    child.on('close', (status) => {
+      resolve({ status, stdout, stderr });
+    });
+  });
+
 const runShell = (script: string, env: Record<string, string>) =>
-  spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+  runProcess('bash', ['-e', '-o', 'pipefail', '-c', script], {
     cwd: root,
     env: { ...process.env, ...env },
-    encoding: 'utf8',
   });
 
 const extractJobBlock = (jobName: string): string => {
@@ -132,10 +172,11 @@ describe('independent OSS hygiene workflow', () => {
     expect(parts).toContain('PIN_HEAD: ${{ needs.oss-hygiene-plan.outputs.head }}');
   });
 
-  it('proves runtime execution with exact version, two canaries and positive scan completion', () => {
+  it('proves runtime execution with exact version, two canaries and positive scan completion', async () => {
     expect(source).not.toContain('--ignore-scripts');
     const shimDir = createBunShimDir();
     const pathWithShim = `${shimDir}:${process.env.PATH ?? ''}`;
+    const uniqueCanaries = new Set<string>();
     for (const jobName of ['oss-hygiene-deterministic', 'oss-hygiene-plan', 'oss-hygiene-parts']) {
       const blockText = extractJobBlock(jobName);
       expect(blockText).toContain('uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76');
@@ -144,18 +185,29 @@ describe('independent OSS hygiene workflow', () => {
       const canary = extractRunBlock(blockText, 'Require scanner rejection and acceptance canaries');
       expect(canary).toContain('test "$bad" = 1');
       expect(canary).toContain('test "$good" = 0');
-      const result = runShell(canary, {
-        PATH: pathWithShim,
-        GITHUB_OUTPUT: join(mkdtempSync(join(tmpdir(), 'hygiene-canary-')), 'output'),
-      });
+      uniqueCanaries.add(canary);
+    }
+    const canaryResults = await Promise.all(
+      [...uniqueCanaries].map((canary) =>
+        runShell(canary, {
+          PATH: pathWithShim,
+          GITHUB_OUTPUT: join(mkdtempSync(join(tmpdir(), 'hygiene-canary-')), 'output'),
+        }),
+      ),
+    );
+    for (const result of canaryResults) {
       expect(result.status, result.stderr).toBe(0);
     }
     const deterministic = extractJobBlock('oss-hygiene-deterministic');
     expect(deterministic).toContain('COMPLETED: ${{ steps.scan.outputs.completed }}');
     const completion = extractRunBlock(deterministic, 'Require positive scanner completion');
-    expect(runShell(completion, { COMPLETED: '', FINDINGS: '0', LINES: '1' }).status).not.toBe(0);
-    expect(runShell(completion, { COMPLETED: 'true', FINDINGS: '0', LINES: '1' }).status).toBe(0);
-  });
+    const [missingCompleted, validCompleted] = await Promise.all([
+      runShell(completion, { COMPLETED: '', FINDINGS: '0', LINES: '1' }),
+      runShell(completion, { COMPLETED: 'true', FINDINGS: '0', LINES: '1' }),
+    ]);
+    expect(missingCompleted.status).not.toBe(0);
+    expect(validCompleted.status).toBe(0);
+  }, SUBPROCESS_TEST_TIMEOUT_MS);
 
   it('keeps forks secret-free and red without a model call and suppresses redundant calls', () => {
     const deterministic = extractJobBlock('oss-hygiene-deterministic');
@@ -176,33 +228,33 @@ describe('independent OSS hygiene workflow', () => {
     expect(coverage).toContain('.state == "open"');
   });
 
-  it('partitions through a bounded matrix and gates on every successful positive part verdict', () => {
+  it('partitions through a bounded matrix and gates on every successful positive part verdict', async () => {
     const parts = extractJobBlock('oss-hygiene-parts');
     expect(parts).toContain('fail-fast: false\n      max-parallel: 2\n      matrix: ${{ fromJSON(needs.oss-hygiene-plan.outputs.matrix) }}');
     expect(parts).toContain('run: test "$PREPARED" = true && test "$VERDICT" = pass');
     const gate = extractRunBlock(extractJobBlock('oss-hygiene-ai'), 'Require every planned part to pass');
     const env = { PLAN_RESULT: 'success', PLANNED: 'true', MODE: 'evaluate', COUNT: '5', PARTS_RESULT: 'success', EVENT_NAME: 'pull_request_target' };
-    expect(runShell(gate, env).status).toBe(0);
+    expect((await runShell(gate, env)).status).toBe(0);
     for (const state of ['failure', 'cancelled', 'skipped', '']) {
-      expect(runShell(gate, { ...env, PARTS_RESULT: state }).status).not.toBe(0);
-      expect(runShell(gate, { ...env, PLAN_RESULT: state }).status).not.toBe(0);
-      expect(runShell(gate, { ...env, MODE: 'metadata-only', PARTS_RESULT: 'skipped', PLAN_RESULT: state }).status).not.toBe(0);
+      expect((await runShell(gate, { ...env, PARTS_RESULT: state })).status).not.toBe(0);
+      expect((await runShell(gate, { ...env, PLAN_RESULT: state })).status).not.toBe(0);
+      expect((await runShell(gate, { ...env, MODE: 'metadata-only', PARTS_RESULT: 'skipped', PLAN_RESULT: state })).status).not.toBe(0);
     }
-    expect(runShell(gate, { ...env, PLANNED: '' }).status).not.toBe(0);
-    expect(runShell(gate, { ...env, COUNT: '' }).status).not.toBe(0);
-    const fork = runShell(gate, { ...env, MODE: 'fork', PARTS_RESULT: 'skipped' });
+    expect((await runShell(gate, { ...env, PLANNED: '' })).status).not.toBe(0);
+    expect((await runShell(gate, { ...env, COUNT: '' })).status).not.toBe(0);
+    const fork = await runShell(gate, { ...env, MODE: 'fork', PARTS_RESULT: 'skipped' });
     expect(fork.status).toBe(1);
     expect(fork.stdout.trim()).toBe('OSS hygiene AI: a maintainer must import this change onto a branch of this repository.');
     expect(extractJobBlock('oss-hygiene-ai')).toContain('EVENT_NAME: ${{ github.event_name }}');
     for (const mode of ['metadata-only', 'open-pr', 'outside-repository']) {
-      expect(runShell(gate, { ...env, MODE: mode, PARTS_RESULT: 'skipped' }).status).not.toBe(0);
+      expect((await runShell(gate, { ...env, MODE: mode, PARTS_RESULT: 'skipped' })).status).not.toBe(0);
     }
     for (const mode of ['open-pr', 'outside-repository']) {
-      expect(runShell(gate, { ...env, MODE: mode, PARTS_RESULT: 'skipped', EVENT_NAME: 'push' }).status).toBe(0);
+      expect((await runShell(gate, { ...env, MODE: mode, PARTS_RESULT: 'skipped', EVENT_NAME: 'push' })).status).toBe(0);
     }
   });
 
-  it('requires evaluated replacement parts after synchronize is cancelled by an edited base', () => {
+  it('requires evaluated replacement parts after synchronize is cancelled by an edited base', async () => {
     const gate = extractRunBlock(extractJobBlock('oss-hygiene-ai'), 'Require every planned part to pass');
     const sequence = [event(true, {}, 'synchronize'), event(true, { base: {} }, 'edited')];
     const env = { PLAN_RESULT: 'success', PLANNED: 'true', COUNT: '2', EVENT_NAME: 'pull_request_target' };
@@ -210,9 +262,9 @@ describe('independent OSS hygiene workflow', () => {
       const mode = aiDisposition(delivery, 'pull_request_target', 'example/product');
       expect(mode).toBe('evaluate');
       for (const state of ['cancelled', 'skipped', 'failure', '']) {
-        expect(runShell(gate, { ...env, MODE: mode, PARTS_RESULT: state }).status).not.toBe(0);
+        expect((await runShell(gate, { ...env, MODE: mode, PARTS_RESULT: state })).status).not.toBe(0);
       }
-      expect(runShell(gate, { ...env, MODE: mode, PARTS_RESULT: 'success' }).status).toBe(0);
+      expect((await runShell(gate, { ...env, MODE: mode, PARTS_RESULT: 'success' })).status).toBe(0);
     }
   });
 
@@ -238,24 +290,23 @@ describe('independent OSS hygiene workflow', () => {
     expect(extractRunBlock(parts, 'Revalidate pull request metadata')).toContain('$now.title == $event.title');
   });
 
-  it('confines the PreToolUse review hook to read-only tools inside the input root', () => {
+  it('confines the PreToolUse review hook to read-only tools inside the input root', async () => {
     const hook = join(root, '.github', 'scripts', 'review-tool-policy.sh');
     const dir = mkdtempSync(join(tmpdir(), 'hygiene-hook-'));
     const inside = join(dir, 'index.txt');
     writeFileSync(inside, 'Part 1 of 1\n');
     const runHook = (payload: unknown, envRoot: string = dir) =>
-      spawnSync('bash', [hook], {
+      runProcess('bash', [hook], {
         input: JSON.stringify(payload),
-        encoding: 'utf8',
         env: { ...process.env, AI_REVIEW_INPUT_ROOT: envRoot },
       });
-    expect(runHook({ tool_name: 'StructuredOutput', tool_input: {} }).status).toBe(0);
-    expect(runHook({ tool_name: 'Read', tool_input: { file_path: inside } }).status).toBe(0);
-    expect(runHook({ tool_name: 'Glob', tool_input: { path: dir, pattern: '*.txt' } }).status).toBe(0);
-    expect(runHook({ tool_name: 'Bash', tool_input: { command: 'id' } }).status).toBe(2);
-    expect(runHook({ tool_name: 'Read', tool_input: { file_path: join(dir, '..', 'etc', 'passwd') } }).status).toBe(2);
-    expect(runHook({ tool_name: 'Glob', tool_input: { path: dir, pattern: '../**' } }).status).toBe(2);
-    expect(runHook({ tool_name: 'Read', tool_input: { file_path: inside } }, '').status).toBe(2);
+    expect((await runHook({ tool_name: 'StructuredOutput', tool_input: {} })).status).toBe(0);
+    expect((await runHook({ tool_name: 'Read', tool_input: { file_path: inside } })).status).toBe(0);
+    expect((await runHook({ tool_name: 'Glob', tool_input: { path: dir, pattern: '*.txt' } })).status).toBe(0);
+    expect((await runHook({ tool_name: 'Bash', tool_input: { command: 'id' } })).status).toBe(2);
+    expect((await runHook({ tool_name: 'Read', tool_input: { file_path: join(dir, '..', 'etc', 'passwd') } })).status).toBe(2);
+    expect((await runHook({ tool_name: 'Glob', tool_input: { path: dir, pattern: '../**' } })).status).toBe(2);
+    expect((await runHook({ tool_name: 'Read', tool_input: { file_path: inside } }, '')).status).toBe(2);
   });
 });
 
@@ -357,7 +408,7 @@ describe('OSS hygiene fail-closed verdicts and readable inputs', () => {
     expect(() => partitionChange(huge)).toThrow('exceeds eight parts');
   });
 
-  it('keeps model prose and unverified paths out of both stdout and summaries', () => {
+  it('keeps model prose and unverified paths out of both stdout and summaries', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hygiene-output-'));
     const marker = 'SYNTHETIC-NOT-PUBLIC-MARKER';
     const raw = JSON.stringify({
@@ -375,21 +426,20 @@ describe('OSS hygiene fail-closed verdicts and readable inputs', () => {
     const output = join(directory, 'output');
     writeFileSync(join(directory, 'oss-hygiene-manifest.json'), JSON.stringify(['example.txt']));
     writeFileSync(execution, JSON.stringify([{ type: 'result', subtype: 'success', structured_output: JSON.parse(raw) }]));
-    const result = spawnSync(process.execPath, ['--import', tsxLoader, join(root, 'scripts/oss-hygiene-review.ts'), 'classify'], {
-      encoding: 'utf8',
+    const result = await runProcess(process.execPath, ['--import', tsxLoader, join(root, 'scripts/oss-hygiene-review.ts'), 'classify'], {
       env: { ...process.env, RAW: marker, EXECUTION_FILE: execution, TRY_OUTCOME: 'success', RUNNER_TEMP: directory, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
     });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout + result.stderr + readFileSync(summary, 'utf8')).not.toContain(marker);
     expect(readFileSync(output, 'utf8')).toContain('block');
-  });
+  }, SUBPROCESS_TEST_TIMEOUT_MS);
 
-  it('runs plan, prepare and gate modes through the review CLI entrypoint', () => {
+  it('runs plan, prepare and gate modes through the review CLI entrypoint', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hygiene-review-cli-'));
     const eventPath = join(directory, 'event.json');
     const output = join(directory, 'output');
     const summary = join(directory, 'summary');
-    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+    const head = (await runProcess('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
     writeFileSync(
       eventPath,
       JSON.stringify({
