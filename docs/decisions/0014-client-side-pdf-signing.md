@@ -1,6 +1,6 @@
 # ADR-0014: Client-side PDF signing
 
-Date: 2026-08-01 · Status: accepted (owner-approved), superseded in part 2026-08-09
+Date: 2026-08-01 · Status: accepted (owner-approved), superseded in part 2026-08-09 and 2026-08-15/16
 
 ## Context
 
@@ -54,3 +54,12 @@ seal may create that row first with a null stamp payload; the later client write
 may fill the payload once, while any already non-null stamp payload remains
 immutable. This is the feature's deliberate adjustment to the earlier
 write-once flow, alongside the in-place blob replacement above.
+
+## Status update (2026-08-15/16)
+
+Superseded in part by the owner's 2026-08-15 and 2026-08-16 rulings in
+[docs/owner-rulings.md](../owner-rulings.md): when the tenant's signature-box
+setting is enabled (default off), client-side flattening also draws a visible
+first-page signers annotation box listing signers and declared signing dates,
+covering any prior box on re-signing when the earlier signer history is
+available.

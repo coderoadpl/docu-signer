@@ -73,11 +73,11 @@ seed. Use `--api-url` or `APP_CLI_API_URL` to target another origin.
 
 Full command set (<!--count:cli-command-groups-->15<!--/count--> top-level groups):
 `health`, `register`, `login`, `login-link`, `logout`, `whoami`,
-`origin list|use`, `account change-password|request-password-reset`,
+`origin list|use`, `account change-password|request-password-reset|list`,
 `tenant-settings show|set`,
 `document-type list|add|rename|remove|hide|unhide`,
 `filter-value list|hide|unhide`,
-`document list|trash-list|search|show|comment|approve-comment|add|propose-update|proposal list|approve-proposal|approve-pending-drafts|reject-proposal|link|unlink|approve-link|approve|unapprove|waive-signature|require-signature|upload|verify-seal|export|remove|restore|purge`,
+`document list|trash-list|search|show|comment|approve-comment|add|propose-update|proposal list|approve-proposal|approve-pending-drafts|reject-proposal|link|unlink|approve-link|approve|unapprove|waive-signature|require-signature|upload|update-source|verify-seal|export|remove|restore|purge`,
 `token create|list|revoke`, `invitation create|list|revoke`, `public profile`.
 
 `document-type hide|unhide <slug>` and `filter-value hide|unhide --kind
@@ -125,12 +125,13 @@ apps/web        React SPA (Vite, TanStack Router/Query)   → core/client only
 apps/cli        commander commands                        → core/client only
 ```
 
-`composition.ts` is the only place a *server* adapter is instantiated. Two
+`composition.ts` is the only place a *server* adapter is instantiated. Three
 deliberate exceptions: the auth *client* adapter is constructed in
-`apps/web/src/api.ts` (web) and the CLI's `cliCtx`; the standalone
-`adapters/db/migrate.ts`, `adapters/db/seed.ts`, and
-`adapters/db/seed-deploy.ts` operations are sanctioned composition points
-outside the server root.
+`apps/web/src/api.ts` (web) and the CLI's `cliCtx`; the CLI's read-only
+`document verify-seal` command constructs the PDF seal verification adapter;
+and the standalone `adapters/db/migrate.ts`, `adapters/db/seed.ts`,
+`adapters/db/seed-deploy.ts`, and `scripts/backup.ts` operations are sanctioned
+composition points outside the server root.
 
 Rules are **machine-enforced**: `eslint-plugin-boundaries` + `dependency-cruiser`
 fail the build on any cross-layer import, on `@vercel/*`/`@neondatabase/*`
@@ -259,7 +260,8 @@ version of the fail-closed bullet above (DECIDE F1). It runs
 targeting `main`, skipping drafts (a draft cannot be merged, and marking it ready
 re-triggers the gate). PRs from forks are not skipped: fork runs receive no
 secrets, so every slot skips and the gate exits RED — fail-closed, because a
-skipped required check would count as passing. Sonnet reviews **only the PR diff**
+skipped required check would count as passing. The configured model (defaulting
+to Sonnet, overridable via `AI_REVIEW_MODEL`) reviews **only the PR diff**
 (`git diff origin/main...HEAD`, not the whole repo — cost) against this repo's
 doctrine (`CLAUDE.md`, the per-layer `CLAUDE.md`s, `architecture.md` §Layers/
 §Principles/§Authorization) and returns a machine-readable verdict via the
@@ -284,7 +286,7 @@ broad, note } }`.
   is a blocked merge the owner re-runs — never a silent pass.
 - **Token failover, infra-only.** Slots are tried in order:
   `CLAUDE_CODE_OAUTH_TOKEN_1` (present today), then the wired-but-optional `…_2`
-  and `…_3`. A later slot is attempted **only** when the earlier slot produced no
+  through `…_7`. A later slot is attempted **only** when the earlier slot produced no
   verdict (infra failure); a legitimate `PASS`/`FAIL` fails fast and never burns
   the next token re-running the same verdict. Absent slot secrets are skipped
   cleanly (a preflight step emits presence booleans without ever echoing a token).
@@ -309,8 +311,8 @@ required checks on this fork's `require-gates` ruleset (FOUNDATION.md), so a
 FAIL verdict blocks the merge server-side — and the agent additionally treats
 a red `ai-review` as unmergeable by discipline.
 
-**Adding slot `_2` / `_3` later.** Create repo Actions secrets
-`CLAUDE_CODE_OAUTH_TOKEN_2` / `_3` (each its own `claude setup-token`). No workflow
+**Adding slots `_2` through `_7` later.** Create repo Actions secrets
+`CLAUDE_CODE_OAUTH_TOKEN_2` through `_7` (each its own `claude setup-token`). No workflow
 edit is needed — the slots are already wired and skip cleanly while absent.
 
 ## License

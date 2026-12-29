@@ -80,7 +80,7 @@ each.
 - The deploy seed binds `APP_BASE_DOMAIN` to the default tenant because the web
   shell is single-tenant per domain.
 - Registration closed in production via `AUTH_DISABLE_SIGNUP`; single tenant
-  `default`; `TENANT_CREATION=closed`.
+  `default` (in-app tenant creation removed on 2026-08-01; see ADR-0010).
 - ai-review gate budget set by repo variables (`claude-opus-5`, 120 turns,
   90 min).
 - Migration lineage reset wholesale at the skeleton migration (architecture.md
