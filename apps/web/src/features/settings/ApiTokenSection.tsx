@@ -24,6 +24,7 @@ import type { ApiTokenScope } from '#core/domain/index.js';
 
 import { apiTokenActions } from '../../api.js';
 import { formatPolishDate } from '../../lib/format-date.js';
+import { useClipboardCopy } from './use-clipboard-copy.js';
 
 const API_TOKEN_SCOPE_OPTIONS = [
   {
@@ -58,7 +59,7 @@ export const ApiTokenSection = () => {
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<ApiTokenScope[]>(['read']);
   const [createdValue, setCreatedValue] = useState<string | null>(null);
-  const [copyError, setCopyError] = useState<string | null>(null);
+  const clipboard = useClipboardCopy();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   const apiTokens = useQuery(apiTokenActions.apiTokens);
@@ -87,17 +88,9 @@ export const ApiTokenSection = () => {
         : current.filter((selected) => selected !== scope),
     );
   };
-  const copyToken = async (value: string) => {
-    setCopyError(null);
-    try {
-      await navigator.clipboard?.writeText(value);
-    } catch (error: unknown) {
-      setCopyError(errorText(error));
-    }
-  };
   const submit = () => {
     setCreatedValue(null);
-    setCopyError(null);
+    clipboard.reset();
     create.mutate({ name: name.trim(), scopes });
   };
 
@@ -168,7 +161,7 @@ export const ApiTokenSection = () => {
                 <Button
                   variant="outlined"
                   onClick={() => {
-                    void copyToken(createdValue);
+                    void clipboard.copy(createdValue);
                   }}
                 >
                   Kopiuj
@@ -177,9 +170,10 @@ export const ApiTokenSection = () => {
             </Stack>
           </Alert>
         ) : null}
-        {create.isError || copyError !== null ? (
-          <Alert severity="error">{copyError ?? errorText(create.error)}</Alert>
+        {clipboard.failed ? (
+          <Alert severity="error">Nie udało się skopiować tokenu. Skopiuj go ręcznie.</Alert>
         ) : null}
+        {create.isError ? <Alert severity="error">{errorText(create.error)}</Alert> : null}
       </Stack>
 
       {apiTokens.isPending ? (

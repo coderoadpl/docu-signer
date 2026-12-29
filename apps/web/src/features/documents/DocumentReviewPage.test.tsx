@@ -492,4 +492,60 @@ describe('DocumentReviewPage', () => {
       elementBounds.mockRestore();
     }
   });
+
+  it('renders on a new canvas while the previous canvas is still rendering', async () => {
+    server.use(
+      http.get(`/api/documents/${DOCUMENT_ID}`, () =>
+        HttpResponse.json({ ok: true, data: { document: signedDocument } }),
+      ),
+      http.get(`/api/documents/${DOCUMENT_ID}/files/${SIGNED_ID}/content`, () =>
+        new HttpResponse(new Uint8Array([37, 80, 68, 70]), {
+          headers: { 'content-type': 'application/pdf' },
+        }),
+      ),
+    );
+    const elementBounds = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const rendered = {
+      cssWidth: 200,
+      cssHeight: 300,
+      backingWidth: 400,
+      backingHeight: 600,
+      devicePixelRatio: 2,
+      viewportTransform: [1, 0, 0, -1, 0, 300] as const,
+    };
+    const releases: Array<() => void> = [];
+    const canvases: HTMLCanvasElement[] = [];
+    vi.mocked(renderSourcePage).mockImplementation(async (_pdf, _pageNumber, canvas) => {
+      canvases.push(canvas);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return { ...rendered, viewportTransform: [...rendered.viewportTransform] };
+    });
+
+    try {
+      await renderPage(`/app/documents/${DOCUMENT_ID}/review?kolejka=${DOCUMENT_ID}`);
+      await waitFor(() => expect(canvases).toHaveLength(1));
+
+      await userEvent.click(screen.getByRole('button', { name: 'Edycja' }));
+      expect(await screen.findByRole('button', { name: 'Edycja', pressed: true })).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: 'Źródło' }));
+
+      await waitFor(() => expect(canvases).toHaveLength(2));
+      expect(canvases[1]).not.toBe(canvases[0]);
+      expect(screen.getByLabelText('Ładowanie podglądu pliku')).toBeVisible();
+
+      releases[0]?.();
+      await Promise.resolve();
+      expect(screen.getByLabelText('Ładowanie podglądu pliku')).toBeVisible();
+
+      releases[1]?.();
+      await waitFor(() =>
+        expect(screen.queryByLabelText('Ładowanie podglądu pliku')).not.toBeInTheDocument(),
+      );
+    } finally {
+      releases.forEach((release) => release());
+      elementBounds.mockRestore();
+    }
+  });
 });

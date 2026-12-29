@@ -22,6 +22,7 @@ import { ApiError } from '#core/client/index.js';
 import type { Invitation, StaffRole } from '#core/domain/index.js';
 
 import { actions } from '../../api.js';
+import { useClipboardCopy } from './use-clipboard-copy.js';
 
 export const invitationManagementErrorText = (error: unknown): string =>
   error instanceof ApiError
@@ -39,16 +40,11 @@ export const InvitationsSection = () => {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<StaffRole>('admin');
   const [shownLink, setShownLink] = useState<string | null>(null);
-  const [copyError, setCopyError] = useState<string | null>(null);
+  const clipboard = useClipboardCopy();
 
   const copyLink = async (url: string) => {
     setShownLink(url);
-    setCopyError(null);
-    try {
-      await navigator.clipboard?.writeText(url);
-    } catch (error: unknown) {
-      setCopyError(invitationManagementErrorText(error));
-    }
+    await clipboard.copy(url);
   };
 
   const create = useMutation({
@@ -114,7 +110,7 @@ export const InvitationsSection = () => {
           variant="contained"
           disabled={create.isPending || email.trim().length === 0}
           onClick={() => {
-            setCopyError(null);
+            clipboard.reset();
             create.mutate({ email, role });
           }}
           sx={{ alignSelf: { sm: 'flex-end' } }}
@@ -137,9 +133,14 @@ export const InvitationsSection = () => {
           </Stack>
         </Alert>
       ) : null}
-      {create.isError || regenerate.isError || copyError !== null ? (
+      {clipboard.failed ? (
         <Alert severity="error" sx={{ mt: '0.8rem' }}>
-          {copyError ?? invitationManagementErrorText(create.error ?? regenerate.error)}
+          Nie udało się skopiować linku. Skopiuj go ręcznie.
+        </Alert>
+      ) : null}
+      {create.isError || regenerate.isError ? (
+        <Alert severity="error" sx={{ mt: '0.8rem' }}>
+          {invitationManagementErrorText(create.error ?? regenerate.error)}
         </Alert>
       ) : null}
       {invitations.isError ? (
@@ -158,7 +159,7 @@ export const InvitationsSection = () => {
                     size="small"
                     disabled={regenerate.isPending}
                     onClick={() => {
-                      setCopyError(null);
+                      clipboard.reset();
                       regenerate.mutate({ email: invitation.email, role: invitation.role });
                     }}
                   >

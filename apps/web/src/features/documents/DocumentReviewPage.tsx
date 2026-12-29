@@ -338,7 +338,7 @@ export const DocumentReviewPage = ({ documentId }: { documentId: string }) => {
   const [imageUrl, setImageUrl] = useState<string>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fitBoxRef = useRef<HTMLDivElement>(null);
-  const renderChainRef = useRef<Promise<void>>(Promise.resolve());
+  const renderChainsRef = useRef(new WeakMap<HTMLCanvasElement, Promise<void>>());
 
   const updateDocument = useMutation({
     ...actions.updateDocument,
@@ -485,28 +485,22 @@ export const DocumentReviewPage = ({ documentId }: { documentId: string }) => {
       return;
     }
     let active = true;
-    const renderJob = renderChainRef.current
-      .catch(() => undefined)
-      .then(async () => {
-        if (!active) return;
-        setPageRendering(true);
-        setPdfError(undefined);
-        try {
-          await renderSourcePage(pdf, pageNumber, canvas, fitBox);
-        } catch (error: unknown) {
-          if (active) {
-            setPdfError(
-              error instanceof Error ? error.message : 'Nie udało się wyświetlić strony.',
-            );
-          }
-        } finally {
-          if (active) setPageRendering(false);
+    setPageRendering(true);
+    setPdfError(undefined);
+    const previousRender = renderChainsRef.current.get(canvas) ?? Promise.resolve();
+    const renderJob = previousRender.then(async () => {
+      if (!active) return;
+      try {
+        await renderSourcePage(pdf, pageNumber, canvas, fitBox);
+      } catch (error: unknown) {
+        if (active) {
+          setPdfError(error instanceof Error ? error.message : 'Nie udało się wyświetlić strony.');
         }
-      });
-    renderChainRef.current = renderJob.then(
-      () => undefined,
-      () => undefined,
-    );
+      } finally {
+        if (active) setPageRendering(false);
+      }
+    });
+    renderChainsRef.current.set(canvas, renderJob);
     return () => {
       active = false;
     };
