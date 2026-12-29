@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,16 +21,38 @@ const root = join(import.meta.dirname, '..', '..', '..');
 const tsx = join(root, 'node_modules', '.bin', 'tsx');
 const CLI_TEST_TIMEOUT_MS = 15_000;
 
-const run = (...args: string[]) =>
-  spawnSync(tsx, ['apps/cli/src/main.ts', ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1' },
+interface CliRunResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+const run = (...args: string[]): Promise<CliRunResult> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(tsx, ['apps/cli/src/main.ts', ...args], {
+      cwd: root,
+      env: { ...process.env, NO_COLOR: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (status) => {
+      resolve({ status, stdout, stderr });
+    });
   });
 
 describe('CLI command surface', () => {
-  it('exposes the allowed root commands only', () => {
-    const result = run('--help');
+  it('exposes the allowed root commands only', async () => {
+    const result = await run('--help');
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('account');
     expect(result.stdout).toContain('document');
@@ -45,16 +67,16 @@ describe('CLI command surface', () => {
     expect(result.stdout).not.toContain('--tenant');
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('documents login security options', () => {
-    const loginHelp = run('login', '--help');
+  it('documents login security options', async () => {
+    const loginHelp = await run('login', '--help');
     expect(loginHelp.status).toBe(0);
     expect(loginHelp.stdout).toContain('--code <totp>');
     expect(loginHelp.stdout).toContain('--password <password>');
     expect(loginHelp.stdout).toContain('--password-stdin');
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('rejects password arguments combined with password stdin using the validation taxonomy', () => {
-    const result = run(
+  it('rejects password arguments combined with password stdin using the validation taxonomy', async () => {
+    const result = await run(
       '--json',
       'login',
       '--email',
@@ -73,15 +95,19 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('documents account password commands', () => {
-    const accountHelp = run('account', '--help');
+  it('documents account password commands', async () => {
+    const accountHelp = await run('account', '--help');
     expect(accountHelp.status).toBe(0);
     expect(accountHelp.stdout).toContain('change-password');
     expect(accountHelp.stdout).toContain('request-password-reset');
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('documents trash document commands', () => {
-    const documentHelp = run('document', '--help');
+  it('documents trash document commands', async () => {
+    const [documentHelp, listHelp, proposalHelp] = await Promise.all([
+      run('document', '--help'),
+      run('document', 'list', '--help'),
+      run('document', 'proposal', '--help'),
+    ]);
     expect(documentHelp.status).toBe(0);
     expect(documentHelp.stdout).toContain('trash-list');
     expect(documentHelp.stdout).toContain('restore');
@@ -101,11 +127,9 @@ describe('CLI command surface', () => {
     expect(documentHelp.stdout).toContain('approve-proposal');
     expect(documentHelp.stdout).toContain('approve-pending-drafts');
     expect(documentHelp.stdout).toContain('reject-proposal');
-    const listHelp = run('document', 'list', '--help');
     expect(listHelp.status).toBe(0);
     expect(listHelp.stdout).toContain('--signer <accountId>');
     expect(listHelp.stdout).toContain('--pending-drafts');
-    const proposalHelp = run('document', 'proposal', '--help');
     expect(proposalHelp.status).toBe(0);
     expect(proposalHelp.stdout).toContain('list');
   }, CLI_TEST_TIMEOUT_MS);
@@ -121,8 +145,8 @@ describe('CLI command surface', () => {
     });
   });
 
-  it('maps invalid related-document IDs to the validation exit code', () => {
-    const result = run(
+  it('maps invalid related-document IDs to the validation exit code', async () => {
+    const result = await run(
       '--json',
       'document',
       'link',
@@ -137,8 +161,8 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('maps an invalid comment document ID to the validation exit code', () => {
-    const result = run('--json', 'document', 'comment', 'bad-id', 'Treść');
+  it('maps an invalid comment document ID to the validation exit code', async () => {
+    const result = await run('--json', 'document', 'comment', 'bad-id', 'Treść');
     expect(result.status).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: false,
@@ -146,14 +170,17 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('maps invalid annotation approval IDs to the validation exit code', () => {
-    for (const command of [
+  it('maps invalid annotation approval IDs to the validation exit code', async () => {
+    const commands = [
       'approve-link',
       'approve-comment',
       'approve-proposal',
       'reject-proposal',
-    ]) {
-      const result = run('--json', 'document', command, 'bad-id');
+    ];
+    const results = await Promise.all(
+      commands.map((command) => run('--json', 'document', command, 'bad-id')),
+    );
+    for (const result of results) {
       expect(result.status).toBe(2);
       expect(JSON.parse(result.stdout)).toMatchObject({
         ok: false,
@@ -162,8 +189,8 @@ describe('CLI command surface', () => {
     }
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('validates every document ID for bulk pending-draft approval', () => {
-    const result = run(
+  it('validates every document ID for bulk pending-draft approval', async () => {
+    const result = await run(
       '--json',
       'document',
       'approve-pending-drafts',
@@ -177,8 +204,8 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('requires at least one metadata change for a proposal', () => {
-    const result = run(
+  it('requires at least one metadata change for a proposal', async () => {
+    const result = await run(
       '--json',
       'document',
       'propose-update',
@@ -191,8 +218,8 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('maps reversed proposal period dates to one validation envelope', () => {
-    const result = run(
+  it('maps reversed proposal period dates to one validation envelope', async () => {
+    const result = await run(
       '--json',
       'document',
       'propose-update',
@@ -210,22 +237,25 @@ describe('CLI command surface', () => {
     expect(result.stderr).toBe('');
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('documents the minimal invitation commands', () => {
-    const invitationHelp = run('invitation', '--help');
+  it('documents the minimal invitation commands', async () => {
+    const invitationHelp = await run('invitation', '--help');
     expect(invitationHelp.status).toBe(0);
     expect(invitationHelp.stdout).toContain('create');
     expect(invitationHelp.stdout).toContain('list');
     expect(invitationHelp.stdout).toContain('revoke');
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('documents the visible signers box tenant flag', () => {
-    const settingsHelp = run('tenant-settings', 'set', '--help');
+  it('documents the visible signers box tenant flag', async () => {
+    const settingsHelp = await run('tenant-settings', 'set', '--help');
     expect(settingsHelp.status).toBe(0);
     expect(settingsHelp.stdout).toContain('--signature-box-enabled <value>');
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('documents document type management verbs and validates required labels', () => {
-    const help = run('document-type', '--help');
+  it('documents document type management verbs and validates required labels', async () => {
+    const [help, missingLabel] = await Promise.all([
+      run('document-type', '--help'),
+      run('--json', 'document-type', 'add'),
+    ]);
     expect(help.status).toBe(0);
     expect(help.stdout).toContain('list');
     expect(help.stdout).toContain('add');
@@ -234,7 +264,6 @@ describe('CLI command surface', () => {
     expect(help.stdout).toContain('hide');
     expect(help.stdout).toContain('unhide');
 
-    const missingLabel = run('--json', 'document-type', 'add');
     expect(missingLabel.status).toBe(2);
     expect(JSON.parse(missingLabel.stdout)).toMatchObject({
       ok: false,
@@ -242,21 +271,23 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('documents hidden filter value verbs and validates the kind', () => {
-    const help = run('filter-value', '--help');
+  it('documents hidden filter value verbs and validates the kind', async () => {
+    const [help, badKind, missingKind] = await Promise.all([
+      run('filter-value', '--help'),
+      run('--json', 'filter-value', 'hide', '--kind', 'company', 'Jan Kowalski'),
+      run('--json', 'filter-value', 'unhide', 'Jan Kowalski'),
+    ]);
     expect(help.status).toBe(0);
     expect(help.stdout).toContain('list');
     expect(help.stdout).toContain('hide');
     expect(help.stdout).toContain('unhide');
 
-    const badKind = run('--json', 'filter-value', 'hide', '--kind', 'company', 'Jan Kowalski');
     expect(badKind.status).toBe(2);
     expect(JSON.parse(badKind.stdout)).toMatchObject({
       ok: false,
       error: { code: 'validation' },
     });
 
-    const missingKind = run('--json', 'filter-value', 'unhide', 'Jan Kowalski');
     expect(missingKind.status).toBe(2);
     expect(JSON.parse(missingKind.stdout)).toMatchObject({
       ok: false,
@@ -264,8 +295,8 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('requires an explicit signature policy for source updates', () => {
-    const result = run(
+  it('requires an explicit signature policy for source updates', async () => {
+    const result = await run(
       '--json',
       'document',
       'update-source',
@@ -279,8 +310,8 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('maps an unknown removed command to the validation exit code', () => {
-    const result = run('--json', 'todo', 'list');
+  it('maps an unknown removed command to the validation exit code', async () => {
+    const result = await run('--json', 'todo', 'list');
     expect(result.status).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: false,
@@ -288,8 +319,8 @@ describe('CLI command surface', () => {
     });
   }, CLI_TEST_TIMEOUT_MS);
 
-  it('requires --yes before purging a document', () => {
-    const result = run(
+  it('requires --yes before purging a document', async () => {
+    const result = await run(
       '--json',
       'document',
       'purge',
