@@ -21,8 +21,12 @@ The two required pull-request check names are:
 
 - `oss-hygiene-deterministic`: scans the net diff and additions of every commit
   reachable from head but not base, plus all commit messages and the PR title and
-  body as real lines. Per-commit additions exclude occurrences already in the base
-  version of that path; merge additions must be new relative to every parent.
+  body as real lines. It also scans each commit's raw author and committer name and
+  email under `<commit-identities>` with machine and network detectors only (`ipv4`,
+  `shared-ipv4`, `ipv6`, `address-host`, `tailnet-host` and `provider-host`), while
+  omitting commit identities from the AI reviewer input so ordinary contributor
+  addresses keep passing. Per-commit additions exclude occurrences already in the
+  base version of that path; merge additions must be new relative to every parent.
   Identical path/text pairs are deduplicated. A value added and subsequently removed
   still fails. Path rules run before content filters.
 - `oss-hygiene-ai`: independently evaluates readable, bounded parts of the same
