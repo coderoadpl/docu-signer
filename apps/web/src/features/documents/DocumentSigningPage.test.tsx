@@ -715,6 +715,34 @@ describe('DocumentSigningPage', () => {
     expect(screen.queryByRole('button', { name: 'Podpisy: Weronika (1)' })).not.toBeInTheDocument();
   });
 
+  it('retries sharing the current document at the poll pace until it succeeds', async () => {
+    installSharedTrayHandlers();
+    let syncCalls = 0;
+    let failing = true;
+    server.use(
+      http.post('/api/pad-sessions/:sessionId/document', () => {
+        syncCalls += 1;
+        return failing
+          ? HttpResponse.json(
+              { ok: false, error: { code: 'internal', message: 'Chwilowy błąd' } },
+              { status: 500 },
+            )
+          : HttpResponse.json({ ok: true, data: { document: queuedPadSubmission.document } });
+      }),
+    );
+    await renderPage();
+    await signingCanvas();
+    await waitFor(() => expect(syncCalls).toBe(1));
+
+    await new Promise((resolve) => window.setTimeout(resolve, 1700));
+    expect(syncCalls).toBe(2);
+
+    failing = false;
+    await waitFor(() => expect(syncCalls).toBe(3), { timeout: 3000 });
+    await new Promise((resolve) => window.setTimeout(resolve, 1700));
+    expect(syncCalls).toBe(3);
+  }, 15_000);
+
   it('confirms before advancing with unplaced shared-tray signatures', async () => {
     installSharedTrayHandlers();
     const { router } = await renderPage(
@@ -988,7 +1016,7 @@ describe('DocumentSigningPage', () => {
     expect(consumeCalls).toBeGreaterThanOrEqual(1);
   });
 
-  it('does not lose private pad strokes when the page is not ready at poll time', async () => {
+  it('stays connected and keeps private pad strokes that arrive before the page is ready', async () => {
     const requestId = '66666666-6666-4666-8666-666666666666';
     const createdAt = new Date().toISOString();
     let consumeCalls = 0;
@@ -1007,7 +1035,7 @@ describe('DocumentSigningPage', () => {
               status: 'active',
               createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
-              lastPolledAt: new Date().toISOString(),
+              lastPolledAt: new Date(Date.now() - 3800).toISOString(),
               currentRequest: { requestId, documentTitle: document.title },
             },
           },
@@ -1047,13 +1075,14 @@ describe('DocumentSigningPage', () => {
       await waitFor(() => expect(canvas).toHaveAttribute('aria-busy', 'true'));
 
       await new Promise((resolve) => window.setTimeout(resolve, 1450));
-      const consumesWhileNotReady = consumeCalls;
+      expect(consumeCalls).toBeGreaterThanOrEqual(1);
+      expect(storedStrokes).toBeNull();
 
       releasePage?.();
       await signingCanvas();
 
+      expect(screen.getByRole('button', { name: 'Pad połączony' })).toBeVisible();
       expect(await screen.findByText('Wybrany odcisk: strona 1')).toBeVisible();
-      expect(consumesWhileNotReady).toBe(0);
     } finally {
       releasePage?.();
     }

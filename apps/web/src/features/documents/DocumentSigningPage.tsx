@@ -184,25 +184,9 @@ type ActiveRemotePadSession = Pick<
   'id' | 'mode' | 'lastPolledAt' | 'currentRequest'
 >;
 
-type PendingRemoteStrokes =
-  | {
-      kind: 'private';
-      sessionId: string;
-      strokes: PadSubmittedStrokes;
-    }
-  | {
-      kind: 'shared';
-      sessionId: string;
-      submission: PadQueuedSubmission;
-    };
-
-interface RemotePadPollSnapshot {
-  activeSigningTargetKey: string;
-  canAcceptPrivateStrokes: boolean;
-  hasPendingRemoteStrokes: boolean;
-  mode: 'private' | 'shared';
-  pollingAllowed: boolean;
-  requestPending: boolean;
+interface PendingRemoteStrokes {
+  sessionId: string;
+  strokes: PadSubmittedStrokes;
 }
 
 const REMOTE_PAD_POLL_MS = 1200;
@@ -1105,6 +1089,7 @@ export const DocumentSigningPage = ({
   const closedRemotePadSessionIdRef = useRef<string | undefined>(undefined);
   const requestingRemotePadRef = useRef(false);
   const syncedRemoteDocumentRef = useRef<string | undefined>(undefined);
+  const [remoteDocumentSyncRetry, setRemoteDocumentSyncRetry] = useState(0);
 
   const queueTargets = signingQueueFromSearch(signingSearch);
   const massMode = signingSearch.tryb === 'masowe';
@@ -1276,6 +1261,7 @@ export const DocumentSigningPage = ({
     if (syncedRemoteDocumentRef.current === syncKey) return;
     syncedRemoteDocumentRef.current = syncKey;
     let cancelled = false;
+    let retryTimer: number | undefined;
     void setRemotePadCurrentDocumentAsync({
       sessionId,
       document: { key: activeSigningTargetKey, title: documentTitle },
@@ -1289,14 +1275,19 @@ export const DocumentSigningPage = ({
             ? error.message
             : 'Nie udało się udostępnić dokumentu padom.',
         );
+        retryTimer = window.setTimeout(() => {
+          setRemoteDocumentSyncRetry((attempt) => attempt + 1);
+        }, REMOTE_PAD_POLL_MS);
       }
     });
     return () => {
       cancelled = true;
+      window.clearTimeout(retryTimer);
     };
   }, [
     activeSigningTargetKey,
     documentQuery.data?.document.title,
+    remoteDocumentSyncRetry,
     remotePadSession?.id,
     remotePadSession?.mode,
     setRemotePadCurrentDocumentAsync,
@@ -1615,19 +1606,12 @@ export const DocumentSigningPage = ({
       if (consumed.submission.document.key !== activeSigningTargetKeyRef.current) {
         return;
       }
-      const materialized = materializePadStrokes(
+      materializePadStrokes(
         remoteStrokesToInkStrokes(consumed.submission.strokes),
         consumed.submission.sourceSize,
         consumed.submission.contributedBy,
         consumed.submission.inkColor,
       );
-      if (!materialized) {
-        setPendingRemoteStrokes({
-          kind: 'shared',
-          sessionId,
-          submission: consumed.submission,
-        });
-      }
     } catch (error) {
       setRemotePadError(
         error instanceof Error ? error.message : 'Nie udało się umieścić podpisu.',
@@ -1690,38 +1674,12 @@ export const DocumentSigningPage = ({
     remotePadSession?.mode === 'shared' &&
     sharedPadConnected(remotePadSession.participants);
   const hasConnectedRemotePad = isRemotePadConnected || isSharedRemotePadConnected;
-  const pollingAllowed =
+  const canAcceptPrivateStrokes =
+    pageReady &&
     !massComplete &&
     massStateValid &&
     !sourceUpdateRequest.data?.request &&
     signable;
-  const canAcceptPrivateStrokes = pageReady && pollingAllowed;
-  const remotePadPollRef = useRef<RemotePadPollSnapshot>({
-    activeSigningTargetKey: '',
-    canAcceptPrivateStrokes: false,
-    hasPendingRemoteStrokes: false,
-    mode: 'private',
-    pollingAllowed: false,
-    requestPending: false,
-  });
-
-  useEffect(() => {
-    remotePadPollRef.current = {
-      activeSigningTargetKey,
-      canAcceptPrivateStrokes,
-      hasPendingRemoteStrokes: pendingRemoteStrokes !== undefined,
-      mode: remotePadSession?.mode ?? 'private',
-      pollingAllowed,
-      requestPending: requestRemotePadSignature.isPending,
-    };
-  }, [
-    activeSigningTargetKey,
-    canAcceptPrivateStrokes,
-    pendingRemoteStrokes,
-    pollingAllowed,
-    remotePadSession?.mode,
-    requestRemotePadSignature.isPending,
-  ]);
 
   useEffect(() => {
     const sessionId = remotePadSession?.id;
@@ -1730,17 +1688,6 @@ export const DocumentSigningPage = ({
     let inFlight = false;
     const interval = window.setInterval(() => {
       if (inFlight) return;
-      const pollState = remotePadPollRef.current;
-      if (!pollState.pollingAllowed) return;
-      if (
-        pollState.mode === 'private' &&
-        (!pollState.canAcceptPrivateStrokes ||
-          pollState.hasPendingRemoteStrokes ||
-          pollState.requestPending ||
-          requestingRemotePadRef.current)
-      ) {
-        return;
-      }
       inFlight = true;
       void consumeRemotePadStrokesAsync(sessionId)
         .then(({ lastPolledAt, participants, submissions, submittedStrokes }) => {
@@ -1763,14 +1710,12 @@ export const DocumentSigningPage = ({
               pendingRequestId: null,
               pendingTargetKey: null,
               fulfilledTargetKey:
-                current.pendingTargetKey ??
-                remotePadPollRef.current.activeSigningTargetKey,
+                current.pendingTargetKey ?? activeSigningTargetKeyRef.current,
             };
           });
           setIncomingSubmissions(submissions);
           if (!submittedStrokes) return;
           setPendingRemoteStrokes({
-            kind: 'private',
             sessionId,
             strokes: submittedStrokes,
           });
@@ -1793,21 +1738,6 @@ export const DocumentSigningPage = ({
     if (!pendingRemoteStrokes) return;
     if (!remotePadSession || remotePadSession.id !== pendingRemoteStrokes.sessionId) {
       setPendingRemoteStrokes(undefined);
-      return;
-    }
-    if (pendingRemoteStrokes.kind === 'shared') {
-      if (pendingRemoteStrokes.submission.document.key !== activeSigningTargetKey) {
-        setPendingRemoteStrokes(undefined);
-        return;
-      }
-      if (!canAcceptPrivateStrokes) return;
-      const materialized = materializePadStrokes(
-        remoteStrokesToInkStrokes(pendingRemoteStrokes.submission.strokes),
-        pendingRemoteStrokes.submission.sourceSize,
-        pendingRemoteStrokes.submission.contributedBy,
-        pendingRemoteStrokes.submission.inkColor,
-      );
-      if (materialized) setPendingRemoteStrokes(undefined);
       return;
     }
     const { strokes: submittedStrokes } = pendingRemoteStrokes;
