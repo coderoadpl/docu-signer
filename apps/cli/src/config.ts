@@ -21,8 +21,9 @@ const profileSchema = z
   })
   .strict();
 
+// z.url() strips tabs and newlines before a refinement sees the value.
 const canonicalOriginSchema = z
-  .url()
+  .string()
   .refine(
     (value) => URL.canParse(value) && new URL(value).origin === value,
     'must be a canonical URL origin',

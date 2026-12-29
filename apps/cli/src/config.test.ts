@@ -71,6 +71,19 @@ describe('CLI origin profiles', () => {
     });
   });
 
+  it.each(['https://exa\tmple.org', 'https://example.org\n', 'https://example.org/', 'not-a-url'])(
+    'rejects the non-canonical stored origin %j',
+    (origin) => {
+      const stored = (value: string) => ({
+        version: 3,
+        currentOrigin: value,
+        profiles: { [value]: { token: null } },
+      });
+      expect(cliConfigSchema.safeParse(stored('https://example.org')).success).toBe(true);
+      expect(cliConfigSchema.safeParse(stored(origin)).success).toBe(false);
+    },
+  );
+
   it('canonicalizes API origins and retains the dev default', () => {
     expect(apiOrigin('https://archive.example/path')).toBe('https://archive.example');
     expect(DEFAULT_DEV_API_URL).toBe('http://default.localhost:47100');
