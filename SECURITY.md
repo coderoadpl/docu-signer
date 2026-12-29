@@ -2,14 +2,9 @@
 
 ## Supported Versions
 
-This repository does not maintain versioned release branches or backport security
-fixes to earlier commits. Only the current state of the default release branch
-is maintained:
-
-| Version | Supported |
-| --- | --- |
-| `main` (latest commit and latest `:main` container images) | Yes |
-| Older commits, earlier image digests, and development branches (including `staging`) | No |
+Please report issues against the latest `main` revision or the latest `:main`
+container images. No backports, response timeline or support period are
+guaranteed.
 
 ## Reporting a Vulnerability
 
@@ -19,9 +14,6 @@ pull requests, or discussions.
 Report suspected vulnerabilities privately using GitHub Security Advisories:
 
 <https://github.com/coderoadpl/docu-signer/security/advisories/new>
-
-Reports are reviewed on a best-effort basis; no fixed response timeline or
-support period is guaranteed.
 
 ## What to Include
 
