@@ -119,7 +119,8 @@ with content in that part. The complete change path list appears once in
 Indexes and that full list count toward the byte cap. Patches have real newlines in
 `patches/NNNN.patch`; oversized paths are split by hunks, then lines when a hunk
 itself is too large. Small patches share one file of at most 32000 bytes, each under
-its own `Path:` line, because every input file costs the model one of its 20 turns. Intermediate additions absent from the net diff appear in
+its own `Path:` line, because every input file costs the model at least one of its 20 turns.
+Larger patches can still need several reads. Intermediate additions absent from the net diff appear in
 `transient-additions.patch`. Commit messages, PR text and skipped-content inventory
 appear in part 1. Each part is at most 150000 UTF-8 bytes; more than eight parts
 fails closed with a fixed message. A matrix re-derives each part from Git objects

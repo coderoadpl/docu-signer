@@ -382,6 +382,7 @@ describe('OSS hygiene fail-closed verdicts and readable inputs', () => {
       }
       expect(new Set(part.files.map((file) => file.name)).size).toBe(part.files.length);
     }
+    expect(seen.length).toBeLessThan(change.patches.length);
     for (const file of seen) {
       const bundled = file.content.match(/^Path: /gm) ?? [];
       if (bundled.length > 1) expect(Buffer.byteLength(file.content)).toBeLessThanOrEqual(PATCH_BUNDLE_BYTES);
