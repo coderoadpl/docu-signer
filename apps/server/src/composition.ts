@@ -205,6 +205,27 @@ export const selectPdfSealCredentials = (env: Env): PdfSealCredentials | null =>
     : null;
 };
 
+// Passkey ceremonies accept only literal entries, never wildcards, so every
+// verified domain is listed in the exact form a browser reports.
+export const selectTrustedOrigins = (
+  env: Pick<Env, 'APP_BASE_URL' | 'APP_BASE_DOMAIN' | 'PORT'>,
+  domains: readonly { domain: string }[],
+): string[] => [
+  env.APP_BASE_URL,
+  `http://*.${env.APP_BASE_DOMAIN}`,
+  `https://*.${env.APP_BASE_DOMAIN}`,
+  // Wildcard entries above don't match origins carrying an explicit port.
+  `http://*.${env.APP_BASE_DOMAIN}:${env.PORT}`,
+  `https://*.${env.APP_BASE_DOMAIN}:${env.PORT}`,
+  ...domains.flatMap(({ domain }) => [
+    `https://${domain}`,
+    `http://${domain}`,
+    ...(domain.endsWith(`.${env.APP_BASE_DOMAIN}`)
+      ? [`https://${domain}:${env.PORT}`, `http://${domain}:${env.PORT}`]
+      : []),
+  ]),
+];
+
 export const createDeps = (env: Env): AppDeps => {
   const { db, close } = createStandaloneDb(env.DB_DRIVER, env.DATABASE_URL);
   const tenantDomains = createTenantDomainRepository(db);
@@ -229,23 +250,8 @@ export const createDeps = (env: Env): AppDeps => {
     );
   }
 
-  const baseTrustedOrigins = [
-    env.APP_BASE_URL,
-    `http://*.${env.APP_BASE_DOMAIN}`,
-    `https://*.${env.APP_BASE_DOMAIN}`,
-    // Wildcard entries above don't match origins carrying an explicit port.
-    `http://*.${env.APP_BASE_DOMAIN}:${env.PORT}`,
-    `https://*.${env.APP_BASE_DOMAIN}:${env.PORT}`,
-  ];
-
-  const trustedOrigins = async () => {
-    const domains = await tenantDomains.listVerifiedDomains();
-    return [
-      ...baseTrustedOrigins,
-      ...domains.map((domain) => `https://${domain.domain}`),
-      ...domains.map((domain) => `http://${domain.domain}`),
-    ];
-  };
+  const trustedOrigins = async () =>
+    selectTrustedOrigins(env, await tenantDomains.listVerifiedDomains());
   const auth = createAuth(db, {
     secret: env.BETTER_AUTH_SECRET,
     baseUrl: env.APP_BASE_URL,
