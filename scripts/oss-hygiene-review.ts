@@ -8,6 +8,7 @@ import type { Change, Patch } from './oss-hygiene.js';
 
 export const INPUT_BYTE_CAP = 150_000;
 export const MAX_PARTS = 8;
+export const PATCH_BUNDLE_BYTES = 32_000;
 export const verdictSchema = {
   type: 'object', additionalProperties: false,
   properties: {
@@ -110,7 +111,12 @@ export function partitionChange(change: Change): ReviewPart[] {
       const existing = candidate.files.find((file) => file.name === 'transient-additions.patch');
       if (existing === undefined) throw new Error('Missing transient file');
       existing.content += content;
-    } else candidate.files.push({ name: `patches/${String(sequence + 1).padStart(4, '0')}.patch`, content });
+    } else {
+      const bundle = candidate.files.at(-1);
+      if (bundle?.name.startsWith('patches/') && bytes(bundle.content) + 1 + bytes(content) <= PATCH_BUNDLE_BYTES) {
+        bundle.content += `${bundle.content.endsWith('\n') ? '' : '\n'}${content}`;
+      } else candidate.files.push({ name: `patches/${String(sequence + 1).padStart(4, '0')}.patch`, content });
+    }
     const overflow = size(candidate) - INPUT_BYTE_CAP;
     if (overflow > 0) {
       const room = bytes(chunk.content) - overflow;
