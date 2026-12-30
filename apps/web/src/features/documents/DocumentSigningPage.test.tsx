@@ -59,7 +59,7 @@ const queuedPadSubmission = {
   createdAt: '2026-08-09T10:00:00.000Z',
 };
 
-const installSharedTrayHandlers = () => {
+const installSharedTrayHandlers = (placementGate?: Promise<void>) => {
   let submissions = [queuedPadSubmission];
   const createdAt = new Date().toISOString();
   server.use(
@@ -106,8 +106,9 @@ const installSharedTrayHandlers = () => {
     }),
     http.post(
       '/api/pad-sessions/:sessionId/submissions/:submissionId/consume',
-      () => {
+      async () => {
         submissions = [];
+        await placementGate;
         return HttpResponse.json({
           ok: true,
           data: { submission: queuedPadSubmission },
@@ -739,6 +740,33 @@ describe('DocumentSigningPage', () => {
     await new Promise((resolve) => window.setTimeout(resolve, 1700));
     expect(syncCallTimes).toHaveLength(3);
   }, 15_000);
+
+  it('holds mass navigation until a consumed tray signature becomes a stamp', async () => {
+    let releasePlacement = () => {};
+    installSharedTrayHandlers(new Promise<void>((resolve) => {
+      releasePlacement = resolve;
+    }));
+    await renderPage(
+      `/app/documents/${DOCUMENT_ID}/sign/${SOURCE_ID}?tryb=masowe&podpisane=0&pominiete=0&razem=1`,
+    );
+    await signingCanvas();
+    const next = await enabledButton('Dalej');
+    const close = await enabledButton('Zamknij');
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Podpisy: Weronika (1)' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Umieść' }));
+      await waitFor(() => {
+        expect(screen.queryByText('Podpisy: Weronika (1)')).not.toBeInTheDocument();
+      });
+      expect(next).toBeDisabled();
+      expect(close).toBeDisabled();
+    } finally {
+      releasePlacement();
+    }
+    expect(await screen.findByText('Podpis: Weronika')).toBeVisible();
+    expect(next).toBeEnabled();
+    expect(close).toBeEnabled();
+  });
 
   it('confirms before advancing with unplaced shared-tray signatures', async () => {
     installSharedTrayHandlers();

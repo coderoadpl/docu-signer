@@ -675,6 +675,7 @@ const RemotePadStatusIndicator = ({
 
 const IncomingSignatureTray = ({
   anchor,
+  disabled,
   onClose,
   onDiscard,
   onMaterialize,
@@ -682,6 +683,7 @@ const IncomingSignatureTray = ({
   submissions,
 }: {
   anchor: HTMLElement | null;
+  disabled: boolean;
   onClose: () => void;
   onDiscard: (submission: PadQueuedSubmission) => void;
   onMaterialize: (submission: PadQueuedSubmission) => void;
@@ -706,6 +708,7 @@ const IncomingSignatureTray = ({
       <Button
         size="small"
         variant="text"
+        disabled={disabled}
         onClick={(event) => onOpen(event.currentTarget)}
         sx={{ minHeight: 36, px: 1 }}
       >
@@ -730,10 +733,10 @@ const IncomingSignatureTray = ({
               <Typography variant="body2" sx={{ flexGrow: 1 }}>
                 {submission.contributedBy.label} · podpis {index + 1}
               </Typography>
-              <Button size="small" onClick={() => onMaterialize(submission)}>
+              <Button size="small" disabled={disabled} onClick={() => onMaterialize(submission)}>
                 Umieść
               </Button>
-              <Button color="error" size="small" onClick={() => onDiscard(submission)}>
+              <Button color="error" size="small" disabled={disabled} onClick={() => onDiscard(submission)}>
                 Odrzuć
               </Button>
             </Stack>
@@ -749,7 +752,7 @@ const PageHeader = ({
   onClose,
 }: {
   fileName: string;
-  onClose: () => void;
+  onClose: (() => void) | undefined;
 }) => (
   <Paper square sx={{ px: { xs: 1.5, md: 3 }, py: 1.5 }}>
     <Stack
@@ -760,7 +763,7 @@ const PageHeader = ({
         <Typography variant="h1">Podpisz dokument</Typography>
         <Typography variant="body2">{fileName}</Typography>
       </Box>
-      <Button onClick={onClose}>Zamknij</Button>
+      <Button disabled={!onClose} onClick={onClose}>Zamknij</Button>
     </Stack>
   </Paper>
 );
@@ -779,7 +782,7 @@ const MassReviewHeader = ({
     title: string;
   };
   documentTypes: DocumentType[];
-  onClose: () => void;
+  onClose: (() => void) | undefined;
 }) => (
   <Paper square sx={{ px: { xs: 1.5, md: 3 }, py: 1 }}>
     <Stack
@@ -811,6 +814,7 @@ const MassReviewHeader = ({
       <Box sx={{ flexGrow: 1 }} />
       <IconButton
         aria-label="Zamknij"
+        disabled={!onClose}
         onClick={onClose}
         sx={{ minWidth: 44, minHeight: 44 }}
       >
@@ -1075,6 +1079,8 @@ export const DocumentSigningPage = ({
   const setRemotePadCurrentDocumentAsync = setRemotePadCurrentDocument.mutateAsync;
   const consumeRemotePadStrokesAsync = consumeRemotePadStrokes.mutateAsync;
   const [committing, setCommitting] = useState(false);
+  const [placingSubmission, setPlacingSubmission] = useState(false);
+  const navigationBlocked = committing || placingSubmission;
   const [remotePadQrOpen, setRemotePadQrOpen] = useState(false);
   const [remotePadSession, setRemotePadSession] = useState<RemotePadSession>();
   const [pendingRemoteStrokes, setPendingRemoteStrokes] =
@@ -1338,7 +1344,7 @@ export const DocumentSigningPage = ({
   const signingPadBlocked = !pageReady || committing;
   const signingPadBusy = !committing && !pageReady;
   const massProceedBlockedByReadiness = stamps.length > 0 && !canCommit;
-  const massProceedBusy = committing || massProceedBlockedByReadiness;
+  const massProceedBusy = navigationBlocked || massProceedBlockedByReadiness;
 
   useEffect(() => {
     setPdf(undefined);
@@ -1596,6 +1602,7 @@ export const DocumentSigningPage = ({
       setRemotePadError('Poczekaj na wyrenderowanie strony przed umieszczeniem podpisu.');
       return;
     }
+    setPlacingSubmission(true);
     try {
       const consumed = await consumeRemotePadSubmission.mutateAsync({
         sessionId,
@@ -1604,6 +1611,7 @@ export const DocumentSigningPage = ({
       removeIncomingSubmission(submission.id);
       setTrayAnchor(null);
       if (consumed.submission.document.key !== activeSigningTargetKeyRef.current) {
+        appNoticeStore.show('Dokument się zmienił. Poproś o ponowne przesłanie podpisu.');
         return;
       }
       materializePadStrokes(
@@ -1616,6 +1624,8 @@ export const DocumentSigningPage = ({
       setRemotePadError(
         error instanceof Error ? error.message : 'Nie udało się umieścić podpisu.',
       );
+    } finally {
+      setPlacingSubmission(false);
     }
   };
 
@@ -2301,6 +2311,7 @@ export const DocumentSigningPage = ({
   const incomingTray = (
     <IncomingSignatureTray
       anchor={trayAnchor}
+      disabled={navigationBlocked || trayAdvanceConfirming || massExitConfirming}
       submissions={activeIncomingSubmissions}
       onClose={() => setTrayAnchor(null)}
       onOpen={setTrayAnchor}
@@ -2316,10 +2327,10 @@ export const DocumentSigningPage = ({
           <MassReviewHeader
             document={documentQuery.data.document}
             documentTypes={documentTypesQuery.data?.documentTypes ?? []}
-            onClose={requestMassExit}
+            onClose={navigationBlocked ? undefined : requestMassExit}
           />
         ) : (
-          <PageHeader fileName={sourceFile.fileName} onClose={close} />
+          <PageHeader fileName={sourceFile.fileName} onClose={navigationBlocked ? undefined : close} />
         )
       }
       controls={
@@ -2750,13 +2761,13 @@ export const DocumentSigningPage = ({
               direction="row"
               sx={{ justifyContent: 'flex-end', gap: 2, touchAction: 'manipulation' }}
             >
-              <Button onClick={close} disabled={committing} sx={buttonTouchSx}>
+              <Button onClick={close} disabled={navigationBlocked} sx={buttonTouchSx}>
                 Anuluj
               </Button>
               <Button
                 variant="contained"
                 onClick={() => void commit()}
-                disabled={!canCommit || committing}
+                disabled={!canCommit || navigationBlocked}
                 startIcon={committing ? <BusyButtonProgress /> : undefined}
                 sx={buttonTouchSx}
               >
