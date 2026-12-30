@@ -2,7 +2,11 @@
 
 > **Partially superseded in Podpisy on 2026-08-02.** Email transport,
 > magic-link authentication, and password-reset delivery remain; member
-> provisioning and first-sign-in binding do not.
+> provisioning and first-sign-in binding do not. `DOMAIN_PROVISIONER` was
+> removed, `adapters/email/noop.ts` provides a third warned no-op fallback when
+> SMTP is unconfigured, and `@aws-sdk/*` containment is split across
+> `smtp-sdk-only-in-adapters-email`, `s3-sdk-only-in-adapters-storage`, and
+> `aws-sdk-only-in-adapters`.
 
 Date: 2026-07-21 · Status: accepted (owner-approved)
 

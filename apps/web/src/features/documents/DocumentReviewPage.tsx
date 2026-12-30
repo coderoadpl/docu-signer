@@ -338,6 +338,7 @@ export const DocumentReviewPage = ({ documentId }: { documentId: string }) => {
   const [imageUrl, setImageUrl] = useState<string>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fitBoxRef = useRef<HTMLDivElement>(null);
+  const renderChainsRef = useRef(new WeakMap<HTMLCanvasElement, Promise<void>>());
 
   const updateDocument = useMutation({
     ...actions.updateDocument,
@@ -479,19 +480,27 @@ export const DocumentReviewPage = ({ documentId }: { documentId: string }) => {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!pdf || !canvas || !fitBox) return;
+    if (!pdf || !canvas || !fitBox) {
+      setPageRendering(false);
+      return;
+    }
     let active = true;
     setPageRendering(true);
     setPdfError(undefined);
-    void renderSourcePage(pdf, pageNumber, canvas, fitBox)
-      .catch((error: unknown) => {
+    const previousRender = renderChainsRef.current.get(canvas) ?? Promise.resolve();
+    const renderJob = previousRender.then(async () => {
+      if (!active) return;
+      try {
+        await renderSourcePage(pdf, pageNumber, canvas, fitBox);
+      } catch (error: unknown) {
         if (active) {
           setPdfError(error instanceof Error ? error.message : 'Nie udało się wyświetlić strony.');
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) setPageRendering(false);
-      });
+      }
+    });
+    renderChainsRef.current.set(canvas, renderJob);
     return () => {
       active = false;
     };

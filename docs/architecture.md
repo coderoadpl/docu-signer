@@ -592,7 +592,7 @@ same failure the 2026-07-12 stale-`dist/web` incident exercised.
 wrong render or silent data loss, and expand→contract keeps the window narrow
 (only deploy 2 can briefly strand a tab). A "reload for the latest version" hint
 is a recommended affordance, not a required mechanism; no push-based version
-check is prescribed (the Vercel target has no resident channel).
+check is prescribed (the HTTP request/response architecture carries no push channel).
 
 **NORMATIVE WHEN TRIGGERED:**
 
@@ -926,7 +926,7 @@ raw insert, a forgotten code path, or a future adapter.
 |---|---|---|
 | `tenant_admins.role ∈ {owner, admin}` | **DB + app** | closed set → DB `CHECK` (`tenant_admins_role_check`, migration `0006`); `createTenantAccessReader` also parses the selected role with `staffRoleSchema`. Test: integration inserts a bad role via raw SQL → the DB rejects it. |
 | `tenant_domains.kind ∈ {subdomain, custom}` | **DB** | closed set → DB `CHECK` (`tenant_domains_kind_check`). Test: raw-SQL bad kind → rejected. |
-| `documents.doc_type ∈ {umowa-uod, uchwala, protokol, rachunek, inny}` | **DB + app** | closed set → DB `CHECK` (`documents_doc_type_check`); the adapter zod-parses on read. Test: raw-SQL bad type → rejected. |
+| `documents.doc_type` matches a slug in the tenant's `document_types` dictionary; a hidden slug may only be retained, not newly assigned | **app + tenant dictionary table** | `documents_doc_type_check` was dropped in migration `0028_smooth_bishop.sql` when document types became a per-tenant dictionary (`document_types` table; see FOUNDATION.md); use-cases enforce dictionary membership and hidden-type rules. |
 | `document_files.role ∈ {source, signed-scan, signed-digital, other}` | **DB + app** | closed set → DB `CHECK` (`document_files_role_check`); the adapter zod-parses on read. Test: raw-SQL bad role → rejected. |
 | `document_files.size_bytes ∈ [0, 25 MiB]` | **DB + app** | upload policy → DB `CHECK` (`document_files_size_check`), server body limit, direct-upload token constraint and finalize schema. Test: raw-SQL oversized file → rejected. |
 | `document_comments.body` is trimmed and 1–2000 characters | **DB + app** | comment policy → DB `CHECK` (`document_comments_body_check`) and the domain create schema. Core tests cover trimming and limits; repository integration rejects invalid raw values. |
@@ -1132,7 +1132,11 @@ code.
 - `TenantSettingsRepository`: tenant-scoped signature-record retention, PDF-seal
   enablement and declared/actual date policy.
 - `SignatureRecordRepository`: signing-session stamp data and PDF-seal evidence,
-  listed by document.
+  listed by document. The signing page awaits the record request before automatic
+  navigation after saving the PDF. A failed record request shows a notice and
+  still allows navigation; closing the tab can still interrupt the request.
+  This deliberately reverses the August 10 choice to keep records off the
+  signing critical path.
 - `PdfSealPort`: vendor-contained PAdES/CMS signing selected from environment
   credentials in server composition.
 - `PdfSealVerificationPort`: read-only PAdES/CMS verification for stored document
@@ -1624,7 +1628,7 @@ live smoke assertion.
   session cookie on a state-changing request (`Lax` withholds it on cross-site
   sub-requests) nor read an authenticated response (no CORS = the browser blocks
   the read). Better Auth layers its own `Origin` check on `/api/auth/*` on top.
-  Open `GET` CORS is set on the **future public contract group only** (§Public
+  Open CORS (`GET`/`POST`) is set on the **public contract group only** (§Public
   surface, §HTTP caching), never on authenticated `/api/*`. Adding `cors()` to
   `/api/*`, or relaxing `SameSite`, silently regresses this boundary — so both
   halves have a red gate:
@@ -1633,7 +1637,7 @@ live smoke assertion.
   |---|---|---|
   | Session cookie is `HttpOnly` + `SameSite=Lax` (+ `Secure` on https) | `create-auth.ts` (Better Auth defaults + `SECURE_COOKIES`) | `smoke` signs in with a raw POST and asserts the live `Set-Cookie` attributes |
   | No CORS middleware on authenticated `/api/*` | `app.ts` (no `cors()` mounted) | `smoke` asserts no `Access-Control-Allow-Origin` on `/api/*` |
-  | Open `GET` CORS only on the public contract group | route-scoped helper (§Public surface) | added with the first public GET; authenticated `/api/*` stays uncovered |
+  | Open `GET`/`POST` CORS only on the public contract group | `public-app.ts` (§Public surface) | `config-regression/public-surface.test.ts` pins the import and methods, `apps/server/src/public-app.test.ts` the behaviour; authenticated `/api/*` stays uncovered |
 - **Auth rate limiting.** Better Auth's built-in limiter guards **only
   `/api/auth/*`** with `storage: "database"`, keeping counters in the Postgres
   database we already have across restarts — $0, no Redis. It is controlled by the

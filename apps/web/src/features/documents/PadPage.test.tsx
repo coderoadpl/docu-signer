@@ -900,4 +900,36 @@ describe('PadPage', () => {
     expect(await screen.findByText('Pad rozłączony')).toBeVisible();
     expect(secretHeader).toBeNull();
   });
+
+  it('marks the decorative submit button spinner as aria-hidden while sending', async () => {
+    let releaseSubmit: (() => void) | undefined;
+    const submitGate = new Promise<void>((resolve) => {
+      releaseSubmit = resolve;
+    });
+    useActiveRequest();
+    server.use(
+      http.post('*/api/pad-sessions/:sessionId/submit', async () => {
+        await submitGate;
+        return HttpResponse.json({ ok: true, data: { submitted: true } });
+      }),
+    );
+
+    try {
+      renderPad();
+
+      const canvas = await screen.findByRole('application', {
+        name: 'Powierzchnia pada do podpisu',
+      });
+      drawStroke(canvas, 'pen', 75);
+      fireEvent.click(screen.getByRole('button', { name: 'Zatwierdź' }));
+
+      const sendingButton = await screen.findByRole('button', { name: 'Wysyłam…' });
+      expect(sendingButton).toBeDisabled();
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      const decorativeSpinner = sendingButton.querySelector('[role="progressbar"]');
+      expect(decorativeSpinner).toHaveAttribute('aria-hidden', 'true');
+    } finally {
+      releaseSubmit?.();
+    }
+  });
 });

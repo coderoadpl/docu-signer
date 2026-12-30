@@ -77,8 +77,7 @@ The baseline workflow:
    dispatched branch name.
 
 If the branch tip moved after approval, the exact-SHA push is non-fast-forward
-and fails. The explicit `main` rejection substitutes for the upstream ruleset
-wall that this fork deliberately does not have.
+and fails. The explicit `main` rejection reinforces the `main` branch rulesets.
 
 The final decision artifact is the committed PNG diff in the pull request’s
 Files tab. `/approve-visuals` requests a render; it does not make an unseen image

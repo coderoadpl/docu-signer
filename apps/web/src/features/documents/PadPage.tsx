@@ -642,7 +642,11 @@ export const PadPage = ({ sessionId }: { sessionId: string }) => {
               variant="contained"
               onClick={() => void submitInk()}
               disabled={!strokes.length || !metrics || submit.isPending}
-              startIcon={submit.isPending ? <CircularProgress size={18} color="inherit" /> : undefined}
+              startIcon={
+                submit.isPending ? (
+                  <CircularProgress size={18} color="inherit" aria-hidden="true" />
+                ) : undefined
+              }
             >
               {submit.isPending ? 'Wysyłam…' : 'Zatwierdź'}
             </Button>

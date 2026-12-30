@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
@@ -155,5 +155,125 @@ describe('InvitationsSection', () => {
     await userEvent.click(shownLinkCopy);
     await userEvent.click(within(ownerRow).getByRole('button', { name: 'Skopiuj link' }));
     expect(await screen.findByText('Nie udało się odnowić linku')).toBeInTheDocument();
+  });
+
+  it('surfaces clipboard rejection errors without unhandled rejections', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const writeText = vi.fn(async () => {
+      throw new DOMException('Write permission denied.', 'NotAllowedError');
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    let rows: Invitation[] = [];
+    const createdInvitation: Invitation = {
+      ...pending,
+      id: '33333333-3333-4333-8333-333333333333',
+      email: 'kasia@example.com',
+    };
+    server.use(
+      http.get('*/api/config', () => HttpResponse.json({
+        ok: true,
+        data: { googleEnabled: false, passwordResetEnabled: true, emailConfigured: true },
+      })),
+      http.get('*/api/invitations', () =>
+        HttpResponse.json({ ok: true, data: { invitations: rows } }),
+      ),
+      http.post('*/api/invitations', () => {
+        rows = [createdInvitation];
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            invitation: createdInvitation,
+            url: 'https://podpisy.example.com/zaproszenie/clip-fail',
+            emailSent: true,
+          },
+        });
+      }),
+    );
+
+    try {
+      renderWithProviders(<InvitationsSection />);
+
+      await userEvent.type(screen.getByLabelText('Adres e-mail'), 'kasia@example.com');
+      await userEvent.click(screen.getByRole('button', { name: 'Wyślij zaproszenie' }));
+
+      expect(await screen.findByLabelText('Link zaproszenia')).toHaveValue(
+        'https://podpisy.example.com/zaproszenie/clip-fail',
+      );
+      expect(
+        await screen.findByText('Nie udało się skopiować linku. Skopiuj go ręcznie.'),
+      ).toBeInTheDocument();
+      expect(await screen.findByText('kasia@example.com')).toBeInTheDocument();
+
+      const [shownLinkCopy] = screen.getAllByRole('button', { name: 'Skopiuj link' });
+      if (!shownLinkCopy) throw new Error('Missing shown-link copy button');
+      await userEvent.click(shownLinkCopy);
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+      expect(
+        await screen.findByText('Nie udało się skopiować linku. Skopiuj go ręcznie.'),
+      ).toBeInTheDocument();
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('keeps a newer API error visible when an older copy fails late', async () => {
+    let rejectCopy: ((reason: unknown) => void) | undefined;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectCopy = reject;
+        }),
+    );
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    let failing = false;
+    server.use(
+      http.get('*/api/config', () => HttpResponse.json({
+        ok: true,
+        data: { googleEnabled: false, passwordResetEnabled: true, emailConfigured: true },
+      })),
+      http.get('*/api/invitations', () =>
+        HttpResponse.json({ ok: true, data: { invitations: [pending] } }),
+      ),
+      http.post('*/api/invitations', () =>
+        failing
+          ? HttpResponse.json(
+              { ok: false, error: { code: 'validation', message: 'Nie udało się odnowić linku' } },
+              { status: 400 },
+            )
+          : HttpResponse.json({
+              ok: true,
+              data: {
+                invitation: pending,
+                url: 'https://podpisy.example.com/zaproszenie/late',
+                emailSent: true,
+              },
+            }),
+      ),
+    );
+    renderWithProviders(<InvitationsSection />);
+
+    await userEvent.type(screen.getByLabelText('Adres e-mail'), 'anna@example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Wyślij zaproszenie' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    failing = true;
+    const row = (await screen.findByText('anna@example.com')).closest('li');
+    if (!row) throw new Error('Missing invitation row');
+    await userEvent.click(within(row).getByRole('button', { name: 'Skopiuj link' }));
+    expect(await screen.findByText('Nie udało się odnowić linku')).toBeInTheDocument();
+
+    await act(async () => {
+      rejectCopy?.(new DOMException('Write permission denied.', 'NotAllowedError'));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Nie udało się odnowić linku')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Nie udało się skopiować linku. Skopiuj go ręcznie.'),
+    ).not.toBeInTheDocument();
   });
 });

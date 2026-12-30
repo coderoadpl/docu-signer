@@ -1,30 +1,26 @@
 # Security Policy
 
-## Supported Versions
-
-Please report issues against the latest `main` revision or the latest `:main`
-container images. No backports, response timeline or support period are
-guaranteed.
-
 ## Reporting a Vulnerability
 
-Please do **not** report security vulnerabilities through public GitHub issues,
-pull requests, or discussions.
+Use GitHub's [private vulnerability reporting form](https://github.com/coderoadpl/docu-signer/security/advisories/new)
+for this repository. Please do not disclose details in public issues, pull
+requests, or discussions.
 
-Report suspected vulnerabilities privately using GitHub Security Advisories:
-
-<https://github.com/coderoadpl/docu-signer/security/advisories/new>
+Test only on systems you own or have explicit permission to test. Use synthetic
+data and remove credentials, tokens, personal information, and private documents
+from reports, logs, and screenshots.
 
 ## What to Include
 
-To help reproduce and assess the issue, please include:
+- The affected component, endpoint, or CLI command.
+- The commit SHA or container image digest you tested.
+- Steps to reproduce the issue and any prerequisites, such as a particular role
+  or configuration.
+- The expected and observed behavior, the potential impact, and any mitigation
+  you know of.
 
-- The affected component, HTTP endpoint, CLI command, or file path.
-- The commit SHA or container image digest tested.
-- Step-by-step reproduction instructions or a minimal proof of concept.
-- Expected security impact and any required preconditions (such as
-  authentication, role, or environment configuration).
-- Any suggested fix or mitigation, if known.
+## Versions and Support
 
-Please avoid testing against hosted instances you do not own and do not include
-real credentials, tokens, or private user documents in your report.
+If possible, check whether the issue affects the latest `main` revision or a
+current `:main` container image. If you cannot check, report the version you
+used. There is no guaranteed response time, support period, or backport policy.

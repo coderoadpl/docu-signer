@@ -1,10 +1,13 @@
 # ADR-0004: No-exceptions enforcement — CI gates, post-deploy verification, and config-regression probes
 
-> **Current mechanism, historical examples.** Podpisy retains the gates and
-> doc/config checks; smoke now drives documents and removed island/scaffolder
-> probes are no longer part of the count.
+> **Current mechanism, partially superseded in Podpisy.** The CI gates,
+> config-regression probes, `doc-lint`, and SHA-pinned Actions remain active,
+> while several details below are historical: branch protection is enforced by
+> rulesets, `ai-review` is shipped and required, `post-deploy-smoke` no longer
+> triggers on `deployment_status`, and preview deployments, upstream board cards
+> and island scaffolders were removed.
 
-Date: 2026-07-17 · Status: accepted (2026-07-17), with one sub-decision deferred to the owner (see Consequences)
+Date: 2026-07-17 · Status: accepted (2026-07-17), superseded in part (see note above)
 
 ## Context
 

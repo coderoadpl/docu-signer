@@ -21,8 +21,12 @@ The two required pull-request check names are:
 
 - `oss-hygiene-deterministic`: scans the net diff and additions of every commit
   reachable from head but not base, plus all commit messages and the PR title and
-  body as real lines. Per-commit additions exclude occurrences already in the base
-  version of that path; merge additions must be new relative to every parent.
+  body as real lines. It also scans each commit's raw author and committer name and
+  email under `<commit-identities>` with machine and network detectors only (`ipv4`,
+  `shared-ipv4`, `ipv6`, `address-host`, `tailnet-host` and `provider-host`), while
+  omitting commit identities from the AI reviewer input so ordinary contributor
+  addresses keep passing. Per-commit additions exclude occurrences already in the
+  base version of that path; merge additions must be new relative to every parent.
   Identical path/text pairs are deduplicated. A value added and subsequently removed
   still fails. Path rules run before content filters.
 - `oss-hygiene-ai`: independently evaluates readable, bounded parts of the same
@@ -118,7 +122,9 @@ with content in that part. The complete change path list appears once in
 `change-paths.txt` in part 1 and is used separately for verdict path validation.
 Indexes and that full list count toward the byte cap. Patches have real newlines in
 `patches/NNNN.patch`; oversized paths are split by hunks, then lines when a hunk
-itself is too large. Intermediate additions absent from the net diff appear in
+itself is too large. Small patches share one file of at most 32000 bytes, each under
+its own `Path:` line, because every input file costs the model at least one of its 20 turns.
+Larger patches can still need several reads. Intermediate additions absent from the net diff appear in
 `transient-additions.patch`. Commit messages, PR text and skipped-content inventory
 appear in part 1. Each part is at most 150000 UTF-8 bytes; more than eight parts
 fails closed with a fixed message. A matrix re-derives each part from Git objects

@@ -185,7 +185,7 @@ Per-layer one-screen summaries live beside the code — [`core/CLAUDE.md`](core/
   `core/contract` = the only bridge between server and clients.
   `core/client` = the only way any client talks HTTP.
 - `adapters/**` implement ports; only `apps/server/src/composition.ts`
-  instantiates a *server* adapter. Two deliberate exceptions: the auth *client*
+  instantiates a *server* adapter. Three deliberate exceptions: the auth *client*
   adapter is constructed in `apps/web/src/api.ts` (web) and the CLI's `cliCtx`,
   the CLI's read-only `document verify-seal` command constructs the PDF seal
   verification adapter, and the standalone DB/ops entrypoints `adapters/db/migrate.ts`,
