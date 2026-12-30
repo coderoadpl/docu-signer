@@ -18,9 +18,10 @@ paying tenant — whichever comes first)
 - Self-host operations: backup cadence and upgrade contract for k3s.
 - DB performance doctrine: indexing rules, slow-query surfacing.
 - Failure-mode matrix per external dependency; overload/backpressure stance.
-- Process lifecycle: SIGTERM drain; pg pool configuration — including
-  `pool.on('error')` (an idle-client error currently crashes the Node process)
-  and the boot-with-dead-DB posture (E2 verification residuals, 2026-07-19).
+- Process lifecycle: boot-with-dead-DB posture (E2 verification residual,
+  2026-07-19). (SIGTERM/SIGINT HTTP drain + pool/observability close in
+  `apps/server/src/entry.node.ts` and `pool.on('error')` in
+  `adapters/db/client.ts` have since shipped.)
 
 ## Security & compliance (trigger: first external security review, or first
 enterprise customer questionnaire)
@@ -43,13 +44,11 @@ enterprise customer questionnaire)
 - A11y: WCAG target + axe pass in e2e — trigger: first public-facing product UI.
 - i18n insurance rules — trigger: first non-English tenant requirement.
 - Product analytics + consent — trigger: first growth instrumentation ask.
-- Visual-regression tooling — **none today** (decision recorded, not built). The
-  recommended path is Playwright `toHaveScreenshot()` reusing the existing e2e
-  Chromium harness, with **baselines generated in CI, never on a dev Mac** (the
-  flake doctrine — a Mac-rendered baseline drifts against the Linux CI runner).
-  Storybook + Lost Pixel is the component-isolation alternative when the need is
-  per-component rather than per-page. Chromatic is excluded (paid). Trigger: the
-  first UI-heavy consumer of the foundation.
+- Visual-regression tooling — **shipped (non-required gate)** via Playwright
+  `toHaveScreenshot()` in `visual/` (`playwright.visual.config.ts`, Linux CI
+  baselines via `visual-baselines`, see [ADR-0008](decisions/0008-visual-regression.md)
+  and [ADR-0013](decisions/0013-visual-review-loop.md)). Remains non-required
+  until armed by the owner.
 - Cost guards and attribution — trigger: first surprising vendor bill.
 - CLI distribution + version handshake — trigger: first external CLI consumer.
 - Enterprise SSO — trigger: first enterprise customer ask.
@@ -95,12 +94,10 @@ enterprise customer questionnaire)
 
 ## Optional second reviewer (shipped 2026-07-26)
 
-- **CodeRabbit runs as the optional second reviewer.** The owner installed the
-  GitHub App and `.coderabbit.yaml` configures it: chill profile, no
-  request-changes, doctrine-pointing path instructions, noise exclusions. It is
-  **advisory only** — it comments and posts a non-required `CodeRabbit` status;
-  the fail-closed `ai-review` gate remains the sole enforcement tier, so
-  CodeRabbit can never turn a real `FAIL` green nor block a merge itself.
+- **CodeRabbit (historical / upstream note).** Upstream configured an optional
+  advisory CodeRabbit reviewer via `.coderabbit.yaml`; no `.coderabbit.yaml` is
+  present in this repository. The fail-closed `ai-review` gate enforces the
+  doctrine; `oss-hygiene-ai` is a separate publication-hygiene gate.
 
 ## Open owner decisions (not deferred — awaiting answers)
 

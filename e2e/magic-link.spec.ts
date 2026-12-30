@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 
-import { fetchMagicLink } from '../scripts/mailpit.js';
+import { clearMailpit, fetchMagicLink } from '../scripts/mailpit.js';
 
 const MAGIC_USER = 'mag@example.com';
 const MAILPIT_API_URL = 'http://localhost:9980';
 
 test('magic link signs in a trusted archive user', async ({ page }) => {
+  await clearMailpit(MAILPIT_API_URL);
   await page.goto('/login');
   await page.locator('#login-email').fill(MAGIC_USER);
   await page.getByRole('button', { name: 'Wyślij link do logowania' }).click();

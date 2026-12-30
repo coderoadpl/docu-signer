@@ -28,7 +28,7 @@ is the only place framework and vendor SDKs live.
 ## What may import it
 
 - `apps/server/src/composition.ts` — the only place a *server* adapter is
-  instantiated. Two sanctioned exceptions: the auth *client* adapter is
+  instantiated. Three sanctioned exceptions: the auth *client* adapter is
   constructed in `apps/web/src/api.ts` and the CLI's `cliCtx`; the CLI's
   read-only `document verify-seal` command constructs the PDF verification
   adapter; and

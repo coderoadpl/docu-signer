@@ -22,6 +22,7 @@ import { ApiError } from '#core/client/index.js';
 import type { Invitation, StaffRole } from '#core/domain/index.js';
 
 import { actions } from '../../api.js';
+import { useClipboardCopy } from './use-clipboard-copy.js';
 
 export const invitationManagementErrorText = (error: unknown): string =>
   error instanceof ApiError
@@ -39,10 +40,11 @@ export const InvitationsSection = () => {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<StaffRole>('admin');
   const [shownLink, setShownLink] = useState<string | null>(null);
+  const clipboard = useClipboardCopy();
 
   const copyLink = async (url: string) => {
     setShownLink(url);
-    await navigator.clipboard?.writeText(url);
+    await clipboard.copy(url);
   };
 
   const create = useMutation({
@@ -107,7 +109,10 @@ export const InvitationsSection = () => {
         <Button
           variant="contained"
           disabled={create.isPending || email.trim().length === 0}
-          onClick={() => create.mutate({ email, role })}
+          onClick={() => {
+            clipboard.reset();
+            create.mutate({ email, role });
+          }}
           sx={{ alignSelf: { sm: 'flex-end' } }}
         >
           {create.isPending ? 'Wysyłanie…' : 'Wyślij zaproszenie'}
@@ -126,6 +131,11 @@ export const InvitationsSection = () => {
               Skopiuj link
             </Button>
           </Stack>
+        </Alert>
+      ) : null}
+      {clipboard.failed ? (
+        <Alert severity="error" sx={{ mt: '0.8rem' }}>
+          Nie udało się skopiować linku. Skopiuj go ręcznie.
         </Alert>
       ) : null}
       {create.isError || regenerate.isError ? (
@@ -148,7 +158,10 @@ export const InvitationsSection = () => {
                   <Button
                     size="small"
                     disabled={regenerate.isPending}
-                    onClick={() => regenerate.mutate({ email: invitation.email, role: invitation.role })}
+                    onClick={() => {
+                      clipboard.reset();
+                      regenerate.mutate({ email: invitation.email, role: invitation.role });
+                    }}
                   >
                     Skopiuj link
                   </Button>

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
@@ -87,5 +87,91 @@ describe('ApiTokenSection', () => {
       expect(revoke).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111'),
     );
     expect(await within(row).findByText('Odwołany')).toBeInTheDocument();
+  });
+
+  it('surfaces clipboard rejection errors without unhandled rejections', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const writeText = vi.fn(async () => {
+      throw new DOMException('Write permission denied.', 'NotAllowedError');
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    server.use(
+      http.get('/api/api-tokens', () =>
+        HttpResponse.json({ ok: true, data: { apiTokens: [] } }),
+      ),
+      http.post('/api/api-tokens', () =>
+        HttpResponse.json({
+          ok: true,
+          data: { apiToken: token, value: 'pat_clip_fail' },
+        }),
+      ),
+    );
+
+    try {
+      renderWithProviders(<ApiTokenSection />);
+
+      await userEvent.type(screen.getByLabelText('Nazwa tokenu'), 'Importer');
+      await userEvent.click(screen.getByRole('button', { name: 'Utwórz token' }));
+      expect(await screen.findByLabelText('Wartość tokenu')).toHaveValue('pat_clip_fail');
+
+      await userEvent.click(screen.getByRole('button', { name: 'Kopiuj' }));
+
+      expect(
+        await screen.findByText('Nie udało się skopiować tokenu. Skopiuj go ręcznie.'),
+      ).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledWith('pat_clip_fail');
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('keeps a newer API error visible when an older copy fails late', async () => {
+    let rejectCopy: ((reason: unknown) => void) | undefined;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectCopy = reject;
+        }),
+    );
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    let failing = false;
+    server.use(
+      http.get('/api/api-tokens', () =>
+        HttpResponse.json({ ok: true, data: { apiTokens: [] } }),
+      ),
+      http.post('/api/api-tokens', () =>
+        failing
+          ? HttpResponse.json(
+              { ok: false, error: { code: 'validation', message: 'Nie udało się utworzyć tokenu' } },
+              { status: 400 },
+            )
+          : HttpResponse.json({ ok: true, data: { apiToken: token, value: 'pat_late' } }),
+      ),
+    );
+    renderWithProviders(<ApiTokenSection />);
+
+    await userEvent.type(screen.getByLabelText('Nazwa tokenu'), 'Importer');
+    await userEvent.click(screen.getByRole('button', { name: 'Utwórz token' }));
+    expect(await screen.findByLabelText('Wartość tokenu')).toHaveValue('pat_late');
+    await userEvent.click(screen.getByRole('button', { name: 'Kopiuj' }));
+    failing = true;
+    await userEvent.type(screen.getByLabelText('Nazwa tokenu'), 'Drugi');
+    await userEvent.click(screen.getByRole('button', { name: 'Utwórz token' }));
+    expect(await screen.findByText('Nie udało się utworzyć tokenu')).toBeInTheDocument();
+
+    await act(async () => {
+      rejectCopy?.(new DOMException('Write permission denied.', 'NotAllowedError'));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Nie udało się utworzyć tokenu')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Nie udało się skopiować tokenu. Skopiuj go ręcznie.'),
+    ).not.toBeInTheDocument();
   });
 });

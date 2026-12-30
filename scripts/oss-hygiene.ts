@@ -10,6 +10,9 @@ export const detectors = [
   'unscanned-content', 'registry-host',
 ] as const;
 export type Detector = typeof detectors[number];
+const identityDetectors: ReadonlySet<Detector> = new Set([
+  'ipv4', 'shared-ipv4', 'ipv6', 'address-host', 'tailnet-host', 'provider-host',
+]);
 export type Finding = { path: string; line: number; detector: Detector; evidence: string };
 export type Policy = {
   binaryExtensions?: string[];
@@ -18,7 +21,7 @@ export type Policy = {
   pathRules: { glob: string; message: string }[];
   allowlist: { path: string; detector: Detector; value?: string; pattern?: string; reason: string }[];
 };
-export type TextLine = { path: string; line: number; text: string; lockfile?: boolean; unscanned?: boolean };
+export type TextLine = { path: string; line: number; text: string; lockfile?: boolean; unscanned?: boolean; identity?: boolean };
 export type Patch = { path: string; content: string };
 export type Change = {
   lines: TextLine[]; patches: Patch[]; transient: Patch[]; messages: string; pullRequest: string; skipped: string[]; paths: string[];
@@ -145,8 +148,11 @@ function privateLineNumbers(text: string, terms: string): Set<number> {
 
 export function scanLines(lines: readonly TextLine[], policy: Policy, privateTerms = ''): Finding[] {
   const findings: Finding[] = [];
-  const privateMatches = privateTerms ? privateLineNumbers(lines.map((line) => line.text).join('\n'), privateTerms) : new Set<number>();
+  const privateMatches = privateTerms
+    ? privateLineNumbers(lines.map((line) => (line.identity ? '' : line.text)).join('\n'), privateTerms)
+    : new Set<number>();
   const add = (source: TextLine, detector: Detector, value: string) => {
+    if (source.identity && !identityDetectors.has(detector)) return;
     if (policy.detectors[detector] === false) return;
     if (policy.allowlist.some((entry) => entry.detector === detector && globMatches(source.path, entry.path)
       && (entry.value === value || (entry.pattern !== undefined && new RegExp(`^(?:${entry.pattern})$`, 'u').test(value))))) return;
@@ -157,7 +163,7 @@ export function scanLines(lines: readonly TextLine[], policy: Policy, privateTer
   };
   const paths = new Set<string>();
   lines.forEach((source, index) => {
-    if (!paths.has(source.path)) {
+    if (!source.identity && !paths.has(source.path)) {
       paths.add(source.path);
       for (const rule of policy.pathRules) {
         if (globMatches(source.path, rule.glob)) add(source, 'forbidden-path', rule.message);
@@ -190,11 +196,13 @@ export function scanLines(lines: readonly TextLine[], policy: Policy, privateTer
         if (!(policy.registryHosts ?? []).includes(host)) add(source, 'registry-host', host);
       }
     }
-    const addressText = source.text
-      .replace(/(<(?:path|glyph)\b[^>]*\bd\s*=\s*)["'][^"']*["']/g, '$1""')
-      .replace(/(["'`])([^"'`]*)\1/g, (quoted: string, _quote: string, value: string) =>
-        /^[Mm][MmLlHhVvCcSsQqTtAaZz\d\s.,+\-eE]*$/.test(value)
-          && (value.match(/[MmLlHhVvCcSsQqTtAaZz]/g)?.length ?? 0) >= 2 ? '""' : quoted);
+    const addressText = source.identity
+      ? source.text
+      : source.text
+        .replace(/(<(?:path|glyph)\b[^>]*\bd\s*=\s*)["'][^"']*["']/g, '$1""')
+        .replace(/(["'`])([^"'`]*)\1/g, (quoted: string, _quote: string, value: string) =>
+          /^[Mm][MmLlHhVvCcSsQqTtAaZz\d\s.,+\-eE]*$/.test(value)
+            && (value.match(/[MmLlHhVvCcSsQqTtAaZz]/g)?.length ?? 0) >= 2 ? '""' : quoted);
     const ipv4Text = source.lockfile ? (hosts.join(' ') + ' ' + (/\b(?:host|hostname)["']?\s*[:=]/i.test(addressText) ? addressText : '')) : addressText;
     for (const match of ipv4Text.matchAll(/(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)/g)) {
       const prefix = ipv4Text.slice(Math.max(0, (match.index ?? 0) - 60), match.index);
@@ -346,7 +354,7 @@ export function collectDiff(root: string, base: string, head: string, prText = '
   const transientSeen = new Set<string>();
   const paths = new Set<string>();
   const add = (line: TextLine) => {
-    const key = JSON.stringify([line.path, line.text, line.unscanned ?? false, line.lockfile ?? false]);
+    const key = JSON.stringify([line.path, line.text, line.unscanned ?? false, line.lockfile ?? false, line.identity ?? false]);
     if (!seen.has(key)) { seen.add(key); change.lines.push(line); }
   };
   const range = (from: string, to: string, netDiff: boolean, parents: string[] = []) => {
@@ -412,11 +420,18 @@ export function collectDiff(root: string, base: string, head: string, prText = '
   range(baseSha, headSha, true);
   const commits = git(root, ['rev-list', '--reverse', `${baseSha}..${headSha}`, '--']).toString().trim().split('\n').filter(Boolean);
   const emptyTree = git(root, ['hash-object', '-t', 'tree', '--stdin'], '').toString().trim();
+  const identities: string[] = [];
   for (const sha of commits) {
     const parents = git(root, ['rev-list', '--parents', '-n', '1', sha]).toString().trim().split(' ');
     range(parents[1] ?? emptyTree, sha, false, parents.slice(1));
-    change.messages += git(root, ['show', '-s', '--format=%B', sha]).toString() + '\n';
+    const fields = git(
+      root,
+      ['show', '-s', '--no-use-mailmap', '--format=%an%x00%ae%x00%cn%x00%ce%x00%B', sha],
+    ).toString().split('\0');
+    identities.push(...fields.slice(0, 4));
+    change.messages += fields.slice(4).join('\0') + '\n';
   }
+  identities.forEach((value, index) => add({ path: '<commit-identities>', line: index + 1, text: value, identity: true }));
   change.pullRequest = pullRequestText(prText);
   for (const [path, content] of [['<commit-messages>', change.messages], ['<pull-request>', change.pullRequest]]) {
     (content ?? '').split('\n').forEach((value, index) => add({ path: path ?? '', line: index + 1, text: value }));
