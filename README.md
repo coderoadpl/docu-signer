@@ -315,6 +315,11 @@ a red `ai-review` as unmergeable by discipline.
 `CLAUDE_CODE_OAUTH_TOKEN_2` through `_7` (each its own `claude setup-token`). No workflow
 edit is needed — the slots are already wired and skip cleanly while absent.
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for how to report a suspected vulnerability
+privately and which revision to test.
+
 ## License
 
 [FSL-1.1-ALv2](LICENSE.md) — the Functional Source License. You may self-host
