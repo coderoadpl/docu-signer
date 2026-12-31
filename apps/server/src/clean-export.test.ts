@@ -1,6 +1,10 @@
 import { PDFDocument, PDFName } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 
+import { generateSealCertificate } from '#adapters/pdf-seal/certificate.js';
+import { createSignPdfSeal } from '#adapters/pdf-seal/signpdf.js';
+import { verifyPdfSeal } from '#adapters/pdf-seal/verify.js';
+
 import { cleanExportBytes, stripPdfMetadata } from './clean-export.js';
 
 const metadataFixture = async (): Promise<Uint8Array> => {
@@ -15,6 +19,23 @@ const metadataFixture = async (): Promise<Uint8Array> => {
   );
   pdf.catalog.set(PDFName.of('Metadata'), pdf.context.register(xmp));
   return pdf.save();
+};
+
+const sealedFixture = async (): Promise<Uint8Array> => {
+  const certificate = generateSealCertificate();
+  const adapter = createSignPdfSeal({
+    kind: 'pem',
+    certificate: certificate.certificatePem,
+    privateKey: certificate.privateKeyPem,
+  });
+  if (!adapter.configured) throw new Error('Fixture seal adapter is not configured');
+  const sealed = await adapter.seal({
+    bytes: await metadataFixture(),
+    signingTime: new Date('2026-08-09T14:15:16.000Z'),
+    contributorNames: ['Anna Example'],
+  });
+  if (sealed.kind !== 'sealed') throw new Error(sealed.reason);
+  return sealed.bytes;
 };
 
 describe('clean export bytes', () => {
@@ -38,5 +59,20 @@ describe('clean export bytes', () => {
     const cleaned = await cleanExportBytes(await metadataFixture(), ' Application/PDF ');
     const parsed = await PDFDocument.load(cleaned, { updateMetadata: false });
     expect(parsed.context.trailerInfo.Info).toBeUndefined();
+  });
+
+  it('keeps the organization seal of a sealed PDF verifiable', async () => {
+    const exported = await cleanExportBytes(await sealedFixture(), 'application/pdf');
+    expect(verifyPdfSeal(exported)).toMatchObject({
+      byteRangeValid: true,
+      digestValid: true,
+      signatureValid: true,
+      integrity: true,
+    });
+  });
+
+  it('exports a PDF that cannot be parsed unchanged', async () => {
+    const damaged = new TextEncoder().encode('not a pdf');
+    await expect(cleanExportBytes(damaged, 'application/pdf')).resolves.toBe(damaged);
   });
 });

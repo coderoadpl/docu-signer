@@ -18,10 +18,22 @@ export const stripPdfMetadata = async (bytes: Uint8Array): Promise<Uint8Array> =
   return pdf.save({ useObjectStreams: false });
 };
 
-export const cleanExportBytes = (
+const hasPdfSignature = (bytes: Uint8Array): boolean =>
+  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes('/ByteRange');
+
+export const cleanExportBytes = async (
   bytes: Uint8Array,
   contentType: string,
-): Promise<Uint8Array> =>
-  contentType.trim().toLowerCase() === 'application/pdf'
-    ? stripPdfMetadata(bytes)
-    : Promise.resolve(bytes);
+): Promise<Uint8Array> => {
+  if (contentType.trim().toLowerCase() !== 'application/pdf') return bytes;
+  // WHY: a PDF signature covers exact byte offsets, so rewriting the file to
+  // drop its metadata would invalidate the seal the recipient has to verify.
+  if (hasPdfSignature(bytes)) return bytes;
+  try {
+    return await stripPdfMetadata(bytes);
+  } catch {
+    // WHY: pdf-lib rejects encrypted and damaged files; the owner must still be
+    // able to export them, alone or next to the other files of an archive.
+    return bytes;
+  }
+};
