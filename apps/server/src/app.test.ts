@@ -175,7 +175,7 @@ const baseDeps = (): AppDeps => ({
     touchParticipant: async () => {},
     listParticipants: async () => [],
     removeParticipant: async () => false,
-    enqueueSubmission: async () => {},
+    enqueueSubmission: async () => false,
     listSubmissions: async () => [],
     consumeSubmission: async () => null,
     close: async () => false,
@@ -1251,6 +1251,7 @@ describe('buildApp', () => {
       removeParticipant: async () => false,
       enqueueSubmission: async (_tenantId, _sessionId, submission) => {
         queuedSubmission = submission;
+        return true;
       },
       listSubmissions: async () => queuedSubmission ? [queuedSubmission] : [],
       consumeSubmission: async () => {

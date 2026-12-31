@@ -163,7 +163,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
     touchParticipant: async () => {},
     listParticipants: async () => [],
     removeParticipant: async () => false,
-    enqueueSubmission: async () => {},
+    enqueueSubmission: async () => false,
     listSubmissions: async () => [],
     consumeSubmission: async () => null,
     close: async () => false,

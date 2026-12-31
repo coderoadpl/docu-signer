@@ -1317,6 +1317,28 @@ describe('SourceUpdateRequestRepository', () => {
       resolvedBy: 'user-admin',
       resolvedAt: expect.any(Date),
     });
+
+    const next = {
+      id: '91919191-9191-4191-8191-919191919191',
+      tenantId: 'tenant-a',
+      documentId,
+      requestedBy: 'user-owner',
+      newSourceFileId: stagedSourceFileId,
+      mode: 'delete-signed' as const,
+    };
+    await expect(
+      requests.create({
+        ...next,
+        approvalIds: [
+          { id: '92929292-9292-4292-8292-929292929292', approverId: 'missing-approver' },
+        ],
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23503' } });
+    await expect(requests.findById('tenant-a', next.id)).resolves.toBeNull();
+    await expect(requests.create({ ...next, approvalIds: [] })).resolves.toMatchObject({
+      id: next.id,
+      approvals: [],
+    });
   });
 });
 
@@ -1396,6 +1418,64 @@ describe('PadSessionRepository', () => {
     await expect(repository.findActiveByUser('tenant-a', 'user-owner')).resolves.toBeNull();
   });
 
+  const privateSession = {
+    tenantId: 'tenant-a',
+    createdBy: 'user-owner',
+    secretHash: 'hash:pad_secret',
+    mode: 'private' as const,
+    expiresAt: '2099-08-04T14:00:00.000Z',
+  };
+  const request = {
+    requestId: 'f2f2f2f2-f2f2-4f2f-8f2f-f2f2f2f2f2f2',
+    documentTitle: 'Umowa',
+  };
+  const submitted = {
+    requestId: request.requestId,
+    inkColor: 'black' as const,
+    sourceSize: { width: 834, height: 620 },
+    contributedBy: { accountId: 'user-owner', label: 'Owner' },
+    strokes: [{ points: [{ x: 0.1, y: 0.2, pressure: 0.5 }] }],
+  };
+
+  it('consumes concurrent stroke reads exactly once', async () => {
+    const repository = createPadSessionRepository(db);
+    const { id } = await repository.create({
+      ...privateSession,
+      id: 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1',
+    });
+    await repository.requestSignature('tenant-a', id, request);
+    await repository.submitStrokes('tenant-a', id, submitted);
+    const consumed = await Promise.all([
+      repository.consumeStrokes('tenant-a', id),
+      repository.consumeStrokes('tenant-a', id),
+    ]);
+    expect(consumed).toEqual(expect.arrayContaining([submitted, null]));
+  });
+
+  it('refuses private strokes after request replacement or session close', async () => {
+    const repository = createPadSessionRepository(db);
+    const { id } = await repository.create({
+      ...privateSession,
+      id: 'f3f3f3f3-f3f3-4f3f-8f3f-f3f3f3f3f3f3',
+    });
+    await repository.requestSignature('tenant-a', id, request);
+    const replacement = { ...request, requestId: 'f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6' };
+    await repository.requestSignature('tenant-a', id, replacement);
+    await expect(repository.submitStrokes('tenant-a', id, submitted)).resolves.toBeNull();
+    await expect(repository.consumeStrokes('tenant-a', id)).resolves.toBeNull();
+    await expect(repository.findById('tenant-a', id)).resolves.toMatchObject({
+      currentRequest: replacement,
+    });
+    await repository.close('tenant-a', id);
+    await expect(repository.submitStrokes('tenant-a', id, {
+      ...submitted,
+      requestId: replacement.requestId,
+    })).resolves.toBeNull();
+    await expect(repository.findById('tenant-a', id)).resolves.toMatchObject({
+      submittedStrokes: null,
+    });
+  });
+
   it('tracks shared participants and queues document-bound submissions', async () => {
     const repository = createPadSessionRepository(db);
     const session = await repository.create({
@@ -1435,7 +1515,7 @@ describe('PadSessionRepository', () => {
       requestId: submission.requestId,
       documentTitle: 'Umowa',
     });
-    await repository.enqueueSubmission('tenant-a', session.id, submission);
+    await expect(repository.enqueueSubmission('tenant-a', session.id, submission)).resolves.toBe(true);
     await expect(repository.findById('tenant-a', session.id)).resolves.toMatchObject({
       currentRequest: null,
     });
@@ -1447,7 +1527,15 @@ describe('PadSessionRepository', () => {
       repository.consumeSubmission('tenant-a', session.id, submission.id),
     ).resolves.toEqual(submission);
     await expect(repository.listSubmissions('tenant-a', session.id)).resolves.toEqual([]);
+    await repository.requestSignature('tenant-a', session.id, request);
+    const proactive = { ...submission, requestId: null };
+    await expect(repository.enqueueSubmission('tenant-a', session.id, proactive)).resolves.toBe(true);
+    await expect(repository.findById('tenant-a', session.id)).resolves.toMatchObject({
+      currentRequest: request,
+    });
     await repository.close('tenant-a', session.id);
+    await expect(repository.enqueueSubmission('tenant-a', session.id, proactive)).resolves.toBe(false);
+    await expect(repository.listSubmissions('tenant-a', session.id)).resolves.toEqual([]);
     await expect(repository.listParticipants('tenant-a', session.id)).resolves.toEqual([]);
   });
 });
