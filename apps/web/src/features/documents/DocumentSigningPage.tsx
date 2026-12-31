@@ -1880,12 +1880,20 @@ export const DocumentSigningPage = ({
     );
   }
 
+  const unavailableFooter = massMode ? (
+    <Paper square sx={{ display: 'flex', justifyContent: 'flex-end', p: 2 }}>
+      <Button variant="contained" onClick={skipCurrentMassItem} disabled={navigationBlocked}>
+        Dalej
+      </Button>
+    </Paper>
+  ) : <EmptyControls />;
+
   if (documentQuery.isError || sourceQuery.isError || sourceUpdateRequest.isError) {
     return (
       <SigningShell
         header={<PageHeader fileName="PDF" onClose={close} />}
         controls={<EmptyControls />}
-        footer={<EmptyControls />}
+        footer={unavailableFooter}
       >
         <StatusView
           state={{
@@ -1906,7 +1914,7 @@ export const DocumentSigningPage = ({
       <SigningShell
         header={<PageHeader fileName={sourceFile?.fileName ?? 'PDF'} onClose={close} />}
         controls={<EmptyControls />}
-        footer={<EmptyControls />}
+        footer={unavailableFooter}
       >
         <Box sx={{ width: '100%', maxWidth: 720, mx: 'auto', p: 3 }}>
           <Alert severity="warning">
@@ -1925,7 +1933,7 @@ export const DocumentSigningPage = ({
       <SigningShell
         header={<PageHeader fileName="PDF" onClose={close} />}
         controls={<EmptyControls />}
-        footer={<EmptyControls />}
+        footer={unavailableFooter}
       >
         <StatusView
           state={{
@@ -2127,13 +2135,20 @@ export const DocumentSigningPage = ({
     );
   };
 
-  const advanceMassSigning = ({
+  function skipCurrentMassItem() {
+    advanceMassSigning({
+      signedCount: sequenceSignedCount,
+      skippedCount: massSkippedCount + 1,
+    });
+  }
+
+  function advanceMassSigning({
     signedCount,
     skippedCount,
   }: {
     signedCount: number;
     skippedCount: number;
-  }) => {
+  }) {
     const [next, ...remaining] = queueTargets;
     if (next) {
       void navigate({
@@ -2165,7 +2180,7 @@ export const DocumentSigningPage = ({
       },
       replace: true,
     });
-  };
+  }
 
   const saveSignedPdf = async () => {
     const settings = tenantSettings.data ??
@@ -2280,10 +2295,7 @@ export const DocumentSigningPage = ({
       return;
     }
     if (stamps.length === 0) {
-      advanceMassSigning({
-        signedCount: sequenceSignedCount,
-        skippedCount: massSkippedCount + 1,
-      });
+      skipCurrentMassItem();
       return;
     }
     if (!canCommit) return;

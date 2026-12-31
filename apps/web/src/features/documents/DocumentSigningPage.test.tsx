@@ -2457,6 +2457,76 @@ describe('DocumentSigningPage', () => {
     expect(pdfMocks.flatten).not.toHaveBeenCalled();
   });
 
+  it('skips a stale middle mass-signing item and opens the next queued document', async () => {
+    const staleId = '33333333-3333-4333-8333-333333333333';
+    const staleFileId = '44444444-4444-4444-8444-444444444444';
+    server.use(
+      http.get(`/api/documents/${staleId}`, () =>
+        HttpResponse.json({
+          ok: true,
+          data: { document: { ...document, id: staleId, files: [] } },
+        }),
+      ),
+      http.get(`/api/documents/${staleId}/files/${staleFileId}/content`, () =>
+        new HttpResponse(new Uint8Array([37, 80, 68, 70]), {
+          headers: { 'content-type': 'application/pdf' },
+        }),
+      ),
+    );
+    const { router } = await renderPage(
+      `/app/documents/${staleId}/sign/${staleFileId}?tryb=masowe&kolejka=${DOCUMENT_ID}&pliki=${SOURCE_ID}&podpisane=1&pominiete=0&razem=3`,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Dalej' }));
+
+    expect(await screen.findByRole('heading', { name: document.title })).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/app/documents/${DOCUMENT_ID}/sign/${SOURCE_ID}`);
+    expect(router.state.location.search.podpisane).toBe(1);
+    expect(router.state.location.search.pominiete).toBe(1);
+    expect(router.state.location.search.razem).toBe(3);
+    expect(pdfMocks.flatten).not.toHaveBeenCalled();
+  });
+
+  it.each(['missing', 'not signable', 'not found'])('counts a stale last mass-signing item in the summary: %s', async (reason) => {
+    const files = reason === 'missing' ? [] : [{ ...sourceFile, role: 'other' }];
+    server.use(
+      http.get(`/api/documents/${DOCUMENT_ID}`, () =>
+        HttpResponse.json({ ok: true, data: { document: { ...document, files } } }),
+      ),
+    );
+    if (reason === 'not found') {
+      server.use(
+        http.get(`/api/documents/${DOCUMENT_ID}/files/${SOURCE_ID}/content`, () =>
+          HttpResponse.json(
+            { ok: false, error: { code: 'not_found', message: 'File not found' } },
+            { status: 404 },
+          ),
+        ),
+      );
+    }
+    await renderPage(
+      `/app/documents/${DOCUMENT_ID}/sign/${SOURCE_ID}?tryb=masowe&podpisane=1&pominiete=1&razem=3`,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Dalej' }));
+
+    expect(await screen.findByRole('heading', { name: 'Podsumowanie' })).toBeVisible();
+    expect(screen.getByText('Podpisano 1')).toBeVisible();
+    expect(screen.getByText('Pominięto 2')).toBeVisible();
+    expect(pdfMocks.flatten).not.toHaveBeenCalled();
+  });
+
+  it('does not offer queue navigation outside mass signing', async () => {
+    server.use(
+      http.get(`/api/documents/${DOCUMENT_ID}`, () =>
+        HttpResponse.json({ ok: true, data: { document: { ...document, files: [] } } }),
+      ),
+    );
+    await renderPage();
+    expect(await screen.findByText(/Do podpisania można wybrać/u)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Dalej' })).not.toBeInTheDocument();
+  });
+
   it('renders the mass-signing PDF with the measured wizard fit box', async () => {
     const elementBounds = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
