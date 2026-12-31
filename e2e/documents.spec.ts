@@ -900,6 +900,82 @@ test.describe('signature pad dialog', () => {
   });
 });
 
+const submitFromPad = async (padPage: Page, offset: number, mode: 'private' | 'shared' = 'shared') => {
+  await padPage.bringToFront();
+  const padCanvas = padPage.getByRole('application', {
+    name: 'Powierzchnia pada do podpisu',
+  });
+  await dispatchPointerStroke({
+    canvas: padCanvas,
+    pointerType: 'mouse',
+    points: [
+      { x: 0.18, y: 0.5 + offset },
+      { x: 0.34, y: 0.36 + offset },
+      { x: 0.52, y: 0.56 + offset },
+      { x: 0.74, y: 0.4 + offset },
+    ],
+  });
+  const submitButton = padPage.getByRole('button', { name: 'Zatwierdź' });
+  await expect(submitButton).toBeEnabled();
+  const submitResponsePromise = padPage.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /\/api\/pad-sessions\/[^/]+\/submit$/u.test(new URL(response.url()).pathname),
+  );
+  await submitButton.click();
+  const submitResponse = await submitResponsePromise;
+  expect(submitResponse.ok()).toBe(true);
+  if (mode === 'shared') await expect(submitButton).toBeDisabled();
+  else await expect(submitButton).toBeHidden();
+};
+
+test('a private pad request stays with the requesting signing tab', async ({ page }) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  await closeActivePadSession(page);
+  const pad = await page.context().newPage();
+  const other = await page.context().newPage();
+  const stamp = Date.now();
+  const title = `First pad document ${stamp}`;
+  const openSigning = async (tab: Page, name: string) => {
+    const id = await createDocumentWithFilesViaApi({
+      page: tab,
+      title: name,
+      docType: 'umowa-uod',
+      files: [{ fileName: `${name}.pdf`, role: 'source' }],
+    });
+    await tab.bringToFront();
+    await tab.goto(`/app/documents/${id}`);
+    const source = tab.locator('section').filter({ has: tab.getByRole('heading', { name: /Źródło/ }) });
+    await source.getByRole('button', { name: 'Podpisz' }).click();
+    await expect(tab.getByRole('heading', { name: 'Podpisz dokument' })).toBeVisible();
+  };
+  try {
+    await pad.goto('/app');
+    await pad.getByRole('button', { name: 'Tryb pada' }).click();
+    await expect(pad.getByRole('heading', { name: 'Czekam na dokument…', level: 1 })).toBeVisible();
+    await openSigning(page, title);
+    await page.getByRole('button', { name: 'Poproś pad o podpis' }).click();
+    await pad.bringToFront();
+    await expect(pad.getByRole('heading', { name: title })).toBeVisible();
+    let consumes = 0;
+    other.on('request', (request) => {
+      if (/\/api\/pad-sessions\/[^/]+\/consume$/u.test(new URL(request.url()).pathname)) {
+        consumes += 1;
+      }
+    });
+    await openSigning(other, `Second pad document ${stamp}`);
+    await expect(other.getByRole('button', { name: 'Poproś pad o podpis' })).toBeEnabled();
+    await submitFromPad(pad, 0, 'private');
+    await page.bringToFront();
+    await expect(page.getByText('Wybrany odcisk: strona 1')).toBeVisible();
+    await expect(other.getByText(/Wybrany odcisk/u)).toHaveCount(0);
+    expect(consumes).toBe(0);
+  } finally {
+    await Promise.all([pad.close(), other.close(), cleanupActivePadSession(page)]);
+  }
+});
+
 test('mass signing can receive a signature from a QR pad browser context', async ({ browser, page }) => {
   test.setTimeout(60_000);
   const stamp = Date.now();
@@ -927,34 +1003,6 @@ test('mass signing can receive a signature from a QR pad browser context', async
   await page.getByRole('button', { name: 'Masowe podpisywanie (1)' }).click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expectReviewPdfFitsViewport(page);
-
-  const submitFromPad = async (padPage: Page, offset: number) => {
-    await padPage.bringToFront();
-    const padCanvas = padPage.getByRole('application', {
-      name: 'Powierzchnia pada do podpisu',
-    });
-    await dispatchPointerStroke({
-      canvas: padCanvas,
-      pointerType: 'mouse',
-      points: [
-        { x: 0.18, y: 0.5 + offset },
-        { x: 0.34, y: 0.36 + offset },
-        { x: 0.52, y: 0.56 + offset },
-        { x: 0.74, y: 0.4 + offset },
-      ],
-    });
-    const submitButton = padPage.getByRole('button', { name: 'Zatwierdź' });
-    await expect(submitButton).toBeEnabled();
-    const submitResponsePromise = padPage.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        /\/api\/pad-sessions\/[^/]+\/submit$/u.test(new URL(response.url()).pathname),
-    );
-    await submitButton.click();
-    const submitResponse = await submitResponsePromise;
-    expect(submitResponse.ok()).toBe(true);
-    await expect(submitButton).toBeDisabled();
-  };
 
   let hostPadPage: Page | undefined;
   let padContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
