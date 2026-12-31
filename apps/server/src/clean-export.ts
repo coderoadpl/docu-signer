@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName, PDFRef } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFRef } from 'pdf-lib';
 
 const removeReferencedObject = (
   pdf: PDFDocument,
@@ -7,8 +7,7 @@ const removeReferencedObject = (
   if (object instanceof PDFRef) pdf.context.delete(object);
 };
 
-export const stripPdfMetadata = async (bytes: Uint8Array): Promise<Uint8Array> => {
-  const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+const stripPdfMetadataDocument = async (pdf: PDFDocument): Promise<Uint8Array> => {
   const metadata = pdf.catalog.get(PDFName.of('Metadata'));
   removeReferencedObject(pdf, metadata);
   pdf.catalog.delete(PDFName.of('Metadata'));
@@ -18,22 +17,34 @@ export const stripPdfMetadata = async (bytes: Uint8Array): Promise<Uint8Array> =
   return pdf.save({ useObjectStreams: false });
 };
 
-const hasPdfSignature = (bytes: Uint8Array): boolean =>
-  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes('/ByteRange');
+export const stripPdfMetadata = async (bytes: Uint8Array): Promise<Uint8Array> =>
+  stripPdfMetadataDocument(await PDFDocument.load(bytes, { updateMetadata: false }));
+
+const hasPdfSignature = (pdf: PDFDocument): boolean => {
+  const byteRangeName = PDFName.of('ByteRange');
+  const valueName = PDFName.of('V');
+  for (const [, object] of pdf.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFDict)) continue;
+    if (object.has(byteRangeName)) return true;
+    const value = object.get(valueName);
+    const signature = value instanceof PDFRef ? pdf.context.lookup(value) : value;
+    if (signature instanceof PDFDict && signature.has(byteRangeName)) return true;
+  }
+  return false;
+};
 
 export const cleanExportBytes = async (
   bytes: Uint8Array,
   contentType: string,
 ): Promise<Uint8Array> => {
   if (contentType.trim().toLowerCase() !== 'application/pdf') return bytes;
-  // WHY: a PDF signature covers exact byte offsets, so rewriting the file to
-  // drop its metadata would invalidate the seal the recipient has to verify.
-  if (hasPdfSignature(bytes)) return bytes;
+  let pdf: PDFDocument;
   try {
-    return await stripPdfMetadata(bytes);
+    pdf = await PDFDocument.load(bytes, { updateMetadata: false });
   } catch {
-    // WHY: pdf-lib rejects encrypted and damaged files; the owner must still be
-    // able to export them, alone or next to the other files of an archive.
     return bytes;
   }
+  // Rewriting changes covered byte offsets, so signed PDFs must remain byte-identical.
+  if (hasPdfSignature(pdf)) return bytes;
+  return stripPdfMetadataDocument(pdf);
 };
