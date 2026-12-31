@@ -185,6 +185,12 @@ type ActiveRemotePadSession = Pick<
   'id' | 'mode' | 'lastPolledAt' | 'currentRequest'
 >;
 
+interface IssuedPrivateRequest {
+  sessionId: string;
+  requestId: string;
+  targetKey: string;
+}
+
 interface PendingRemoteStrokes {
   sessionId: string;
   strokes: PadSubmittedStrokes;
@@ -232,6 +238,7 @@ const mergeRemotePadSession = (
   current: RemotePadSession | undefined,
   session: ActiveRemotePadSession,
   activeSigningTargetKey: string,
+  issued?: IssuedPrivateRequest,
 ): RemotePadSession => {
   const previous = current?.id === session.id ? current : undefined;
   const mode = previous?.mode === 'shared' ? 'shared' : session.mode;
@@ -240,7 +247,11 @@ const mergeRemotePadSession = (
     ? previous.pendingRequestId
     : null;
   const canResume = requestId !== null && (
-    mode === 'shared' || readPadTargets()[requestId] === activeSigningTargetKey
+    mode === 'shared' ||
+    (issued?.sessionId === session.id &&
+      issued.requestId === requestId &&
+      issued.targetKey === activeSigningTargetKey) ||
+    readPadTargets()[requestId] === activeSigningTargetKey
   );
   const pendingRequestId = (mode === 'shared' ? previous?.pendingRequestId : localRequest)
     ?? (canResume ? requestId : null);
@@ -1120,6 +1131,7 @@ export const DocumentSigningPage = ({
   const [remotePadQrDataUrl, setRemotePadQrDataUrl] = useState<string>();
   const [remotePadError, setRemotePadError] = useState<string>();
   const [autoPad, setAutoPad] = useState(false);
+  const [issuedPrivateRequest, setIssuedPrivateRequest] = useState<IssuedPrivateRequest>();
   const [requestingRemotePad, setRequestingRemotePad] = useState(false);
   const [incomingSubmissions, setIncomingSubmissions] = useState<PadQueuedSubmission[]>([]);
   const [trayAnchor, setTrayAnchor] = useState<HTMLElement | null>(null);
@@ -1201,9 +1213,9 @@ export const DocumentSigningPage = ({
     const active = activeRemotePadSession.data?.session;
     if (!active || active.id === closedRemotePadSessionIdRef.current) return;
     setRemotePadSession((current) =>
-      mergeRemotePadSession(current, active, activeSigningTargetKey),
+      mergeRemotePadSession(current, active, activeSigningTargetKey, issuedPrivateRequest),
     );
-  }, [activeRemotePadSession.data?.session, activeSigningTargetKey]);
+  }, [activeRemotePadSession.data?.session, activeSigningTargetKey, issuedPrivateRequest]);
 
   const openRemotePadQr = () => {
     setRemotePadQrOpen(true);
@@ -1681,6 +1693,11 @@ export const DocumentSigningPage = ({
         input: { documentTitle },
       });
       if (remotePadSession.mode === 'private') {
+        setIssuedPrivateRequest({
+          sessionId,
+          requestId: request.requestId,
+          targetKey: activeSigningTargetKey,
+        });
         rememberPadTarget(request.requestId, activeSigningTargetKey);
         if (activeSigningTargetKeyRef.current !== activeSigningTargetKey) return;
       }
@@ -1889,7 +1906,6 @@ export const DocumentSigningPage = ({
       !pageReady ||
       !hasConnectedRemotePad ||
       !remotePadSession ||
-      (privatePad && activeRemotePadSession.data?.session?.currentRequest) ||
       pendingRemoteStrokes !== undefined ||
       (remotePadSession.pendingRequestId !== null &&
         (remotePadSession.pendingTargetKey === null ||
@@ -1899,9 +1915,18 @@ export const DocumentSigningPage = ({
     ) {
       return;
     }
+    if (privatePad) {
+      const issued = issuedPrivateRequest?.sessionId === remotePadSession.id
+        ? issuedPrivateRequest
+        : undefined;
+      const pending = activeRemotePadSession.data?.session?.currentRequest;
+      if (issued?.targetKey === activeSigningTargetKey) return;
+      if (pending && pending.requestId !== issued?.requestId) return;
+    }
     void requestSignatureFromRemotePad();
   }, [
     activeRemotePadSession.data?.session?.currentRequest,
+    issuedPrivateRequest,
     activeSigningTargetKey,
     autoPad,
     privatePad,

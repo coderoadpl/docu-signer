@@ -10,6 +10,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { padSessionRequestInputSchema } from '#core/domain/index.js';
+
 import { appNoticeStore } from '../../lib/app-notice.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
@@ -840,6 +842,106 @@ describe('DocumentSigningPage', () => {
     expect(screen.getByText('Pominięto 1')).toBeVisible();
   });
 
+  const renderTwoItemQueue = () => {
+    server.use(
+      http.get('/api/documents/33333333-3333-4333-8333-333333333333', () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            document: {
+              ...document,
+              id: '33333333-3333-4333-8333-333333333333',
+              title: 'Druga umowa',
+              files: [
+                {
+                  ...sourceFile,
+                  id: '44444444-4444-4444-8444-444444444444',
+                  documentId: '33333333-3333-4333-8333-333333333333',
+                },
+              ],
+            },
+          },
+        }),
+      ),
+      http.get(
+        '/api/documents/33333333-3333-4333-8333-333333333333/files/44444444-4444-4444-8444-444444444444/content',
+        () =>
+          new HttpResponse(new Uint8Array([37, 80, 68, 70]), {
+            headers: { 'content-type': 'application/pdf' },
+          }),
+      ),
+    );
+    return renderPage(
+      `/app/documents/${DOCUMENT_ID}/sign/${SOURCE_ID}?tryb=masowe&kolejka=33333333-3333-4333-8333-333333333333&pliki=44444444-4444-4444-8444-444444444444&podpisane=0&pominiete=0&razem=2`,
+    );
+  };
+
+  it.each(['pending', 'late response without storage'])(
+    'requests the next document exactly once when Auto-pad skips an unsigned request: %s',
+    async (scenario) => {
+      const pad = installPrivatePad();
+      const requestedTitles: string[] = [];
+      const late = scenario !== 'pending';
+      const storage = late
+        ? vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+            throw new Error('Storage unavailable');
+          })
+        : undefined;
+      let releaseFirst = () => {};
+      const firstResponse = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const secondRequestId = '77777777-7777-4777-8777-777777777777';
+      server.use(
+        http.post('/api/pad-sessions/:sessionId/request', async ({ request }) => {
+          const { documentTitle } = padSessionRequestInputSchema.parse(await request.json());
+          requestedTitles.push(documentTitle);
+          const requestId = requestedTitles.length === 1 ? padRequestId : secondRequestId;
+          if (requestId === padRequestId) {
+            pad.requestId = requestId;
+            if (late) await firstResponse;
+          }
+          return HttpResponse.json({ ok: true, data: { request: { requestId, documentTitle } } });
+        }),
+      );
+      try {
+        await renderTwoItemQueue();
+        await signingCanvas();
+        fireEvent.click(await enabledButton('Automatycznie proś pad o podpis'));
+        await waitFor(() => expect(requestedTitles).toEqual([document.title]));
+        if (late) await waitFor(() => expect(pad.polls).toBeGreaterThan(1));
+        else await waitFor(() => expect(pad.consumes).toBeGreaterThan(0));
+        fireEvent.click(await enabledButton('Dalej'));
+        expect(await screen.findByRole('heading', { name: 'Druga umowa' })).toBeVisible();
+        await signingCanvas();
+        releaseFirst();
+        await waitFor(() => expect(requestedTitles).toEqual([document.title, 'Druga umowa']));
+        const polls = pad.polls;
+        const consumes = pad.consumes;
+        await waitFor(() => expect(pad.polls).toBeGreaterThan(polls + 1));
+        expect(pad.consumes).toBe(consumes);
+        pad.requestId = secondRequestId;
+        await waitFor(() => expect(pad.consumes).toBeGreaterThan(consumes));
+        expect(requestedTitles).toEqual([document.title, 'Druga umowa']);
+        expect(pdfMocks.flatten).not.toHaveBeenCalled();
+      } finally {
+        releaseFirst();
+        storage?.mockRestore();
+      }
+    },
+  );
+
+  it('does not replace a foreign private request with Auto-pad', async () => {
+    const pad = installPrivatePad();
+    pad.requestId = '77777777-7777-4777-8777-777777777777';
+    await renderTwoItemQueue();
+    await signingCanvas();
+    fireEvent.click(await enabledButton('Automatycznie proś pad o podpis'));
+    await waitFor(() => expect(pad.polls).toBeGreaterThan(1));
+    expect(pad.requestId).toBe('77777777-7777-4777-8777-777777777777');
+    expect(pad.consumes).toBe(0);
+  });
+
   it('automatically requests the active mass-signing document when Auto-pad is on', async () => {
     const createdAt = new Date().toISOString();
     const requestedTitles: string[] = [];
@@ -917,37 +1019,8 @@ describe('DocumentSigningPage', () => {
           data: { submittedStrokes, lastPolledAt: new Date().toISOString() },
         });
       }),
-      http.get('/api/documents/33333333-3333-4333-8333-333333333333', () =>
-        HttpResponse.json({
-          ok: true,
-          data: {
-            document: {
-              ...document,
-              id: '33333333-3333-4333-8333-333333333333',
-              title: 'Druga umowa',
-              files: [
-                {
-                  ...sourceFile,
-                  id: '44444444-4444-4444-8444-444444444444',
-                  documentId: '33333333-3333-4333-8333-333333333333',
-                },
-              ],
-            },
-          },
-        }),
-      ),
-      http.get(
-        '/api/documents/33333333-3333-4333-8333-333333333333/files/44444444-4444-4444-8444-444444444444/content',
-        () =>
-          new HttpResponse(new Uint8Array([37, 80, 68, 70]), {
-            headers: { 'content-type': 'application/pdf' },
-          }),
-      ),
     );
-
-    const { router } = await renderPage(
-      `/app/documents/${DOCUMENT_ID}/sign/${SOURCE_ID}?tryb=masowe&kolejka=33333333-3333-4333-8333-333333333333&pliki=44444444-4444-4444-8444-444444444444&podpisane=0&pominiete=0&razem=2`,
-    );
+    const { router } = await renderTwoItemQueue();
     await signingCanvas();
 
     expect(screen.queryByRole('button', { name: 'Pad QR' })).not.toBeInTheDocument();
