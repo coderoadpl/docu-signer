@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import {
   padSessionSchema,
@@ -8,11 +9,11 @@ import {
   type PadSession,
   type PadParticipant,
   type PadQueuedSubmission,
-  type PadSubmittedStrokes,
 } from '#core/domain/index.js';
 import type { PadSessionRepository } from '#core/server/index.js';
 
 import type { Db } from './client.js';
+import { returnedIds } from './returned-ids.js';
 import { padSessionParticipants, padSessionSubmissions, padSessions } from './schema.js';
 
 const toPadSession = (row: typeof padSessions.$inferSelect): PadSession =>
@@ -25,9 +26,6 @@ const toPadSession = (row: typeof padSessions.$inferSelect): PadSession =>
     currentDocument: row.currentDocument ?? null,
     submittedStrokes: row.submittedStrokes ?? null,
   });
-
-const toSubmittedStrokes = (value: unknown): PadSubmittedStrokes =>
-  padSubmittedStrokesSchema.parse(value);
 
 const toParticipant = (
   row: typeof padSessionParticipants.$inferSelect,
@@ -54,6 +52,9 @@ const toQueuedSubmission = (
     },
     createdAt: row.createdAt.toISOString(),
   });
+
+const consumedRows = z.array(z.object({ submittedStrokes: padSubmittedStrokesSchema }));
+const consumedResult = z.union([consumedRows, z.object({ rows: consumedRows })]);
 
 export const createPadSessionRepository = (db: Db): PadSessionRepository => ({
   create: async (input) => {
@@ -190,23 +191,36 @@ export const createPadSessionRepository = (db: Db): PadSessionRepository => ({
     const rows = await db
       .update(padSessions)
       .set({ submittedStrokes: strokes })
-      .where(and(eq(padSessions.tenantId, tenantId), eq(padSessions.id, sessionId)))
+      .where(
+        and(
+          eq(padSessions.tenantId, tenantId),
+          eq(padSessions.id, sessionId),
+          eq(padSessions.status, 'active'),
+          sql`${padSessions.currentRequest}->>'requestId' = ${strokes.requestId}`,
+        ),
+      )
       .returning();
     return rows[0] ? toPadSession(rows[0]) : null;
   },
   consumeStrokes: async (tenantId, sessionId) => {
-    const rows = await db
-      .select({ submittedStrokes: padSessions.submittedStrokes })
-      .from(padSessions)
-      .where(and(eq(padSessions.tenantId, tenantId), eq(padSessions.id, sessionId)))
-      .limit(1);
-    const submitted = rows[0]?.submittedStrokes;
-    if (!submitted) return null;
-    await db
-      .update(padSessions)
-      .set({ submittedStrokes: null, currentRequest: null })
-      .where(and(eq(padSessions.tenantId, tenantId), eq(padSessions.id, sessionId)));
-    return toSubmittedStrokes(submitted);
+    const result = await db.execute(sql`
+      WITH consumed AS (
+        SELECT id, submitted_strokes
+        FROM ${padSessions}
+        WHERE tenant_id = ${tenantId}
+          AND id = ${sessionId}
+          AND submitted_strokes IS NOT NULL
+        FOR UPDATE
+      )
+      UPDATE ${padSessions} AS session
+      SET submitted_strokes = NULL, current_request = NULL
+      FROM consumed
+      WHERE session.id = consumed.id
+      RETURNING consumed.submitted_strokes AS "submittedStrokes"
+    `);
+    const parsed = consumedResult.parse(result);
+    const rows = Array.isArray(parsed) ? parsed : parsed.rows;
+    return rows[0]?.submittedStrokes ?? null;
   },
   touchParticipant: async (tenantId, sessionId, participant) => {
     await db
@@ -252,31 +266,30 @@ export const createPadSessionRepository = (db: Db): PadSessionRepository => ({
     return rows.length > 0;
   },
   enqueueSubmission: async (tenantId, sessionId, submission) => {
-    await db.insert(padSessionSubmissions).values({
-      id: submission.id,
-      tenantId,
-      sessionId,
-      requestId: submission.requestId,
-      document: submission.document,
-      strokes: submission.strokes,
-      inkColor: submission.inkColor,
-      sourceSize: submission.sourceSize,
-      contributorAccountId: submission.contributedBy.accountId,
-      contributorLabel: submission.contributedBy.label,
-      createdAt: new Date(submission.createdAt),
-    });
-    if (submission.requestId) {
-      await db
-        .update(padSessions)
-        .set({ currentRequest: null })
-        .where(
-          and(
-            eq(padSessions.tenantId, tenantId),
-            eq(padSessions.id, sessionId),
-            sql`${padSessions.currentRequest}->>'requestId' = ${submission.requestId}`,
-          ),
-        );
-    }
+    const result = await db.execute(sql`
+      WITH active_session AS (
+        UPDATE ${padSessions}
+        SET current_request = CASE
+          WHEN current_request->>'requestId' = ${submission.requestId} THEN NULL
+          ELSE current_request
+        END
+        WHERE tenant_id = ${tenantId} AND id = ${sessionId} AND status = 'active'
+        RETURNING tenant_id, id
+      )
+      INSERT INTO ${padSessionSubmissions} (
+        id, tenant_id, session_id, request_id, document, strokes, ink_color,
+        source_size, contributor_account_id, contributor_label, created_at
+      )
+      SELECT ${submission.id}, tenant_id, id, ${submission.requestId},
+             ${JSON.stringify(submission.document)}::jsonb,
+             ${JSON.stringify(submission.strokes)}::jsonb, ${submission.inkColor},
+             ${JSON.stringify(submission.sourceSize)}::jsonb,
+             ${submission.contributedBy.accountId}, ${submission.contributedBy.label},
+             ${submission.createdAt}
+      FROM active_session
+      RETURNING id
+    `);
+    return returnedIds(result).length > 0;
   },
   listSubmissions: async (tenantId, sessionId) => {
     const rows = await db

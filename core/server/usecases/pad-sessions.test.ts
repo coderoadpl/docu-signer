@@ -213,6 +213,7 @@ const fake = (initial: PadSession[] = []) => {
         const session = sessions[index];
         if (session) sessions[index] = { ...session, currentRequest: null };
       }
+      return true;
     },
     listSubmissions: async () => [...submissions],
     consumeSubmission: async (_tenantId, _id, submissionId) => {
@@ -675,6 +676,31 @@ describe('pad session use-cases', () => {
         state.deps,
       ),
     ).resolves.toMatchObject({ ok: false, error: { code: 'validation' } });
+  });
+
+  it('maps a lost repository write to an existing stale-request error', async () => {
+    const state = fake([
+      activeSession({ currentRequest: { requestId, documentTitle: 'Umowa' } }),
+    ]);
+    vi.spyOn(state.deps.padSessions, 'submitStrokes').mockResolvedValueOnce(null);
+
+    await expect(
+      submitPadStrokes(ctx(owner()), sessionId, 'pad_secret', submitted(), state.deps),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'validation', message: 'Stale pad request' } });
+  });
+
+  it('maps a lost shared enqueue to an existing pad-session error', async () => {
+    const state = fake([
+      activeSession({
+        mode: 'shared',
+        currentDocument: { key: 'document-a:file-a', title: 'Umowa' },
+      }),
+    ]);
+    vi.spyOn(state.deps.padSessions, 'enqueueSubmission').mockResolvedValueOnce(false);
+
+    await expect(
+      submitPadStrokes(ctx(otherOwner), sessionId, 'pad_secret', submitted(), state.deps),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'forbidden', message: 'Pad session is closed' } });
   });
 
   it('lets another tenant account join a shared session without disturbing its own slot', async () => {

@@ -300,7 +300,7 @@ export const submitPadStrokes = async (
   if (session.value.status !== 'active') return err(forbidden('Pad session is closed'));
   if (session.value.mode === 'shared') {
     if (!session.value.currentDocument) return err(validation('No active pad document'));
-    await deps.padSessions.enqueueSubmission(scope.value, sessionId, {
+    const enqueued = await deps.padSessions.enqueueSubmission(scope.value, sessionId, {
       id: deps.ids.nextId(),
       requestId: parsed.data.requestId ?? null,
       document: session.value.currentDocument,
@@ -313,7 +313,7 @@ export const submitPadStrokes = async (
       },
       createdAt: new Date().toISOString(),
     });
-    return ok(undefined);
+    return enqueued ? ok(undefined) : err(forbidden('Pad session is closed'));
   }
   if (
     !parsed.data.requestId ||
@@ -321,7 +321,7 @@ export const submitPadStrokes = async (
   ) {
     return err(validation('Stale pad request'));
   }
-  await deps.padSessions.submitStrokes(scope.value, sessionId, {
+  const updated = await deps.padSessions.submitStrokes(scope.value, sessionId, {
     requestId: parsed.data.requestId,
     strokes: parsed.data.strokes,
     inkColor: parsed.data.inkColor,
@@ -331,7 +331,7 @@ export const submitPadStrokes = async (
       label: ctx.identity.name,
     },
   });
-  return ok(undefined);
+  return updated ? ok(undefined) : err(validation('Stale pad request'));
 };
 
 export const consumePadStrokes = async (

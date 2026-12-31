@@ -399,7 +399,7 @@ export interface PadSessionRepository {
     tenantId: string,
     sessionId: string,
     submission: PadQueuedSubmission,
-  ): Promise<void>;
+  ): Promise<boolean>;
   listSubmissions(tenantId: string, sessionId: string): Promise<PadQueuedSubmission[]>;
   consumeSubmission(
     tenantId: string,

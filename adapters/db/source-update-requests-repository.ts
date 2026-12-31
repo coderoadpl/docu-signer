@@ -9,6 +9,7 @@ import {
 import type { SourceUpdateRequestRepository } from '#core/server/index.js';
 
 import type { Db } from './client.js';
+import { returnedIds } from './returned-ids.js';
 import {
   sourceUpdateApprovals,
   sourceUpdateRequests,
@@ -73,28 +74,26 @@ export const createSourceUpdateRequestRepository = (
   db: Db,
 ): SourceUpdateRequestRepository => ({
   create: async (input) => {
-    const inserted = await db
-      .insert(sourceUpdateRequests)
-      .values({
-        id: input.id,
-        tenantId: input.tenantId,
-        documentId: input.documentId,
-        requestedBy: input.requestedBy,
-        newSourceFileId: input.newSourceFileId,
-        mode: input.mode,
-      })
-      .onConflictDoNothing()
-      .returning({ id: sourceUpdateRequests.id });
-    if (!inserted[0]) return null;
-    if (input.approvalIds.length > 0) {
-      await db.insert(sourceUpdateApprovals).values(
-        input.approvalIds.map((approval) => ({
-          id: approval.id,
-          requestId: input.id,
-          approverId: approval.approverId,
-        })),
-      );
-    }
+    const result = await db.execute(sql`
+      WITH inserted_request AS (
+        INSERT INTO ${sourceUpdateRequests} (
+          id, tenant_id, document_id, requested_by, new_source_file_id, mode
+        ) VALUES (
+          ${input.id}, ${input.tenantId}, ${input.documentId},
+          ${input.requestedBy}, ${input.newSourceFileId}, ${input.mode}
+        )
+        ON CONFLICT DO NOTHING
+        RETURNING id
+      ), inserted_approvals AS (
+        INSERT INTO ${sourceUpdateApprovals} (id, request_id, approver_id)
+        SELECT approval.id, inserted_request.id, approval."approverId"
+        FROM inserted_request
+        CROSS JOIN jsonb_to_recordset(${JSON.stringify(input.approvalIds)}::jsonb)
+          AS approval(id uuid, "approverId" text)
+      )
+      SELECT id FROM inserted_request
+    `);
+    if (returnedIds(result).length === 0) return null;
     return findById(db, input.tenantId, input.id);
   },
   findById: (tenantId, requestId) => findById(db, tenantId, requestId),
