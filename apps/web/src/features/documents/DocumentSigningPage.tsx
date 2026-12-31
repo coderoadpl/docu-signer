@@ -6,6 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import QRCode from 'qrcode';
+import { z } from 'zod';
 import {
   Alert,
   Box,
@@ -191,6 +192,30 @@ interface PendingRemoteStrokes {
 
 const REMOTE_PAD_POLL_MS = 1200;
 
+const PAD_TARGETS_KEY = 'docu-signer.pad-request-targets';
+const MAX_PAD_TARGETS = 32;
+const padTargetsSchema = z.record(z.uuid(), z.templateLiteral([z.uuid(), ':', z.uuid()]));
+
+const readPadTargets = (): Record<string, string> => {
+  try {
+    const stored = window.sessionStorage.getItem(PAD_TARGETS_KEY);
+    if (!stored || stored.length > MAX_PAD_TARGETS * 128) return {};
+    return padTargetsSchema.parse(JSON.parse(stored));
+  } catch {
+    return {};
+  }
+};
+
+const rememberPadTarget = (requestId: string, key: string) => {
+  try {
+    const targets = padTargetsSchema.parse({ ...readPadTargets(), [requestId]: key });
+    const recent = Object.fromEntries(Object.entries(targets).slice(-MAX_PAD_TARGETS));
+    window.sessionStorage.setItem(PAD_TARGETS_KEY, JSON.stringify(recent));
+  } catch {
+    // Storage can be disabled; the mounted page still knows its own request.
+  }
+};
+
 const padUrlForSession = (sessionId: string, secret: string): string => {
   if (!secret) return `${window.location.origin}/pad/${encodeURIComponent(sessionId)}`;
   // WHY: the pad secret lives in the fragment so normal HTTP requests and server logs never receive it.
@@ -208,23 +233,29 @@ const mergeRemotePadSession = (
   session: ActiveRemotePadSession,
   activeSigningTargetKey: string,
 ): RemotePadSession => {
-  if (current?.id === session.id) {
-    const nextPendingRequestId =
-      current.pendingRequestId ?? session.currentRequest?.requestId ?? null;
+  const previous = current?.id === session.id ? current : undefined;
+  const mode = previous?.mode === 'shared' ? 'shared' : session.mode;
+  const requestId = session.currentRequest?.requestId ?? null;
+  const localRequest = previous?.pendingTargetKey === activeSigningTargetKey
+    ? previous.pendingRequestId
+    : null;
+  const canResume = requestId !== null && (
+    mode === 'shared' || readPadTargets()[requestId] === activeSigningTargetKey
+  );
+  const pendingRequestId = (mode === 'shared' ? previous?.pendingRequestId : localRequest)
+    ?? (canResume ? requestId : null);
+  if (previous) {
     return {
-      ...current,
-      mode: current.mode === 'shared' ? 'shared' : session.mode,
-      lastPolledAt: newerIsoTimestamp(current.lastPolledAt, session.lastPolledAt),
-      pendingRequestId: nextPendingRequestId,
+      ...previous,
+      mode,
+      lastPolledAt: newerIsoTimestamp(previous.lastPolledAt, session.lastPolledAt),
+      pendingRequestId,
       pendingTargetKey:
-        current.pendingRequestId !== null
-          ? current.pendingTargetKey
-          : nextPendingRequestId !== null
-            ? activeSigningTargetKey
-            : null,
+        previous.pendingRequestId === pendingRequestId
+          ? previous.pendingTargetKey
+          : pendingRequestId !== null ? activeSigningTargetKey : null,
     };
   }
-  const pendingRequestId = session.currentRequest?.requestId ?? null;
   return {
     id: session.id,
     url: padUrlForSession(session.id, ''),
@@ -1002,6 +1033,7 @@ export const DocumentSigningPage = ({
     ...actions.activePadSession,
     refetchOnMount: 'always',
   });
+  const refreshActivePad = activeRemotePadSession.refetch;
   const tenantSettings = useQuery(actions.tenantSettings);
   const sourceUpdateRequest = useQuery(
     actions.activeSourceUpdateRequest(documentId),
@@ -1168,11 +1200,10 @@ export const DocumentSigningPage = ({
   useEffect(() => {
     const active = activeRemotePadSession.data?.session;
     if (!active || active.id === closedRemotePadSessionIdRef.current) return;
-    const targetKey = activeSigningTargetKeyRef.current;
     setRemotePadSession((current) =>
-      mergeRemotePadSession(current, active, targetKey),
+      mergeRemotePadSession(current, active, activeSigningTargetKey),
     );
-  }, [activeRemotePadSession.data?.session]);
+  }, [activeRemotePadSession.data?.session, activeSigningTargetKey]);
 
   const openRemotePadQr = () => {
     setRemotePadQrOpen(true);
@@ -1649,6 +1680,10 @@ export const DocumentSigningPage = ({
         sessionId,
         input: { documentTitle },
       });
+      if (remotePadSession.mode === 'private') {
+        rememberPadTarget(request.requestId, activeSigningTargetKey);
+        if (activeSigningTargetKeyRef.current !== activeSigningTargetKey) return;
+      }
       setRemotePadSession((current) =>
         current?.id === sessionId
           ? {
@@ -1672,6 +1707,7 @@ export const DocumentSigningPage = ({
     activeSigningTargetKey,
     documentQuery.data?.document.title,
     remotePadSession?.id,
+    remotePadSession?.mode,
     requestRemotePadSignatureAsync,
   ]);
 
@@ -1691,17 +1727,44 @@ export const DocumentSigningPage = ({
     !sourceUpdateRequest.data?.request &&
     signable;
 
+  const privatePad = remotePadSession?.mode === 'private';
+  const privateRequestId = privatePad && remotePadSession.pendingTargetKey === activeSigningTargetKey
+    ? remotePadSession.pendingRequestId
+    : null;
+  const waitingForPage = privatePad && pendingRemoteStrokes !== undefined;
+
   useEffect(() => {
     const sessionId = remotePadSession?.id;
     if (!sessionId) return;
     let cancelled = false;
     let inFlight = false;
+    const poll = async () => {
+      if (privatePad) {
+        const { data } = await refreshActivePad({ throwOnError: true });
+        const active = data?.session;
+        if (cancelled || waitingForPage || !privateRequestId) return;
+        if (
+          active?.id !== sessionId ||
+          active.mode !== 'private' ||
+          active.currentRequest?.requestId !== privateRequestId
+        ) {
+          setRemotePadSession((current) =>
+            current?.id === sessionId && current.pendingRequestId === privateRequestId
+              ? { ...current, pendingRequestId: null, pendingTargetKey: null }
+              : current,
+          );
+          return;
+        }
+      }
+      return consumeRemotePadStrokesAsync(sessionId);
+    };
     const interval = window.setInterval(() => {
       if (inFlight) return;
       inFlight = true;
-      void consumeRemotePadStrokesAsync(sessionId)
-        .then(({ lastPolledAt, participants, submissions, submittedStrokes }) => {
-          if (cancelled) return;
+      void poll()
+        .then((result) => {
+          if (cancelled || !result) return;
+          const { lastPolledAt, participants, submissions, submittedStrokes } = result;
           setRemotePadSession((current) => {
             if (current?.id !== sessionId) return current;
             const requestedSubmission =
@@ -1742,7 +1805,14 @@ export const DocumentSigningPage = ({
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [consumeRemotePadStrokesAsync, remotePadSession?.id]);
+  }, [
+    consumeRemotePadStrokesAsync,
+    privatePad,
+    privateRequestId,
+    refreshActivePad,
+    remotePadSession?.id,
+    waitingForPage,
+  ]);
 
   useEffect(() => {
     if (!pendingRemoteStrokes) return;
@@ -1819,6 +1889,7 @@ export const DocumentSigningPage = ({
       !pageReady ||
       !hasConnectedRemotePad ||
       !remotePadSession ||
+      (privatePad && activeRemotePadSession.data?.session?.currentRequest) ||
       pendingRemoteStrokes !== undefined ||
       (remotePadSession.pendingRequestId !== null &&
         (remotePadSession.pendingTargetKey === null ||
@@ -1830,8 +1901,10 @@ export const DocumentSigningPage = ({
     }
     void requestSignatureFromRemotePad();
   }, [
+    activeRemotePadSession.data?.session?.currentRequest,
     activeSigningTargetKey,
     autoPad,
+    privatePad,
     hasConnectedRemotePad,
     massMode,
     pageReady,

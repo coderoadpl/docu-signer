@@ -65,14 +65,14 @@ before ai-review may accept them; the rulings are archived verbatim in
 - `pnpm run e2e` = the **browser** gate: Playwright drives real browsers over
   the real stack (isolated `agentproofarch_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle): Chromium
-  covers all six spec files (21 tests), and WebKit reruns `documents.spec.ts` to
-  pin the Safari/pdf.js legacy regression (32 test executions total):
+  covers all six spec files (22 tests), and WebKit reruns `documents.spec.ts` to
+  pin the Safari/pdf.js legacy regression (34 test executions total):
   `app.spec.ts` (login → archive navigation →
   failed-login → cache headers → liveness/readiness → anonymous redirect to login),
   `documents.spec.ts` (create → role uploads → source-only preview link +
   content-type → export; detail signing; immediate source replacement with
   signature transfer; trash → restore roundtrip; signature pad pen/touch stamp
-  placement; QR remote pad two-context mass signing; draft-filter approve
+  placement; private pad across signing tabs; QR remote pad two-context mass signing; draft-filter approve
   roundtrip; mass review sizing/default modes; mass signing sign/skip and
   signed-file-target flows),
   `magic-link.spec.ts` (trusted-user sign-in), `passkey.spec.ts`

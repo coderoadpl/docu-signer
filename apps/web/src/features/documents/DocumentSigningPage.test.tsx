@@ -41,6 +41,59 @@ const makePrivateSubmittedStrokes = (requestId: string) => ({
   ],
 });
 
+const REMOTE_PAD_REQUEST_TARGETS_STORAGE_KEY = 'docu-signer.pad-request-targets';
+const padRequestId = '66666666-6666-4666-8666-666666666666';
+
+const installPrivatePad = () => {
+  const state: {
+    requestId: string | null;
+    strokes: ReturnType<typeof makePrivateSubmittedStrokes> | null;
+    polls: number;
+    consumes: number;
+  } = { requestId: null, strokes: null, polls: 0, consumes: 0 };
+  server.use(
+    http.get('/api/pad-sessions/active', () => {
+      state.polls += 1;
+      return HttpResponse.json({
+        ok: true,
+        data: {
+          session: {
+            id: SHARED_SESSION_ID,
+            tenantId: 'tenant-1',
+            createdBy: 'user-owner',
+            mode: 'private',
+            status: 'active',
+            createdAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
+            lastPolledAt: new Date().toISOString(),
+            currentRequest: state.requestId
+              ? { requestId: state.requestId, documentTitle: document.title }
+              : null,
+          },
+        },
+      });
+    }),
+    http.post('/api/pad-sessions/:sessionId/request', () => {
+      state.requestId = padRequestId;
+      return HttpResponse.json({
+        ok: true,
+        data: { request: { requestId: padRequestId, documentTitle: document.title } },
+      });
+    }),
+    http.post('/api/pad-sessions/:sessionId/consume', () => {
+      state.consumes += 1;
+      const submittedStrokes = state.strokes;
+      if (submittedStrokes) state.requestId = null;
+      state.strokes = null;
+      return HttpResponse.json({
+        ok: true,
+        data: { submittedStrokes, lastPolledAt: new Date().toISOString() },
+      });
+    }),
+  );
+  return state;
+};
+
 const queuedPadSubmission = {
   id: '88888888-8888-4888-8888-888888888888',
   requestId: null,
@@ -297,6 +350,7 @@ const installUploadHandlers = () => {
 };
 
 beforeEach(() => {
+  window.sessionStorage.removeItem(REMOTE_PAD_REQUEST_TARGETS_STORAGE_KEY);
   pdfMocks.flatten.mockClear();
   pdfMocks.destroy.mockClear();
   vi.mocked(loadSourcePdf).mockClear();
@@ -805,7 +859,9 @@ describe('DocumentSigningPage', () => {
               createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
               lastPolledAt: new Date().toISOString(),
-              currentRequest: null,
+              currentRequest: activeRequestId && submittedRequestId !== activeRequestId
+                ? { requestId: activeRequestId, documentTitle: document.title }
+                : null,
             },
           },
         }),
@@ -991,7 +1047,7 @@ describe('DocumentSigningPage', () => {
               createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
               lastPolledAt: new Date().toISOString(),
-              currentRequest: null,
+              currentRequest: storedStrokes ? { requestId, documentTitle: document.title } : null,
             },
           },
         }),
@@ -1041,9 +1097,65 @@ describe('DocumentSigningPage', () => {
     expect(consumeCalls).toBeGreaterThanOrEqual(1);
   });
 
+  it.each(['unbound', 'duplicated tab', 'superseded'])('leaves foreign private strokes untouched: %s', async (scenario) => {
+    const pad = installPrivatePad();
+    const foreignId = '77777777-7777-4777-8777-777777777777';
+    if (scenario === 'duplicated tab') {
+      window.sessionStorage.setItem(
+        REMOTE_PAD_REQUEST_TARGETS_STORAGE_KEY,
+        JSON.stringify({
+          [foreignId]: '33333333-3333-4333-8333-333333333333:44444444-4444-4444-8444-444444444444',
+        }),
+      );
+    }
+    if (scenario !== 'superseded') pad.requestId = foreignId;
+    await renderPage();
+    await signingCanvas();
+    const button = await screen.findByRole('button', { name: 'Poproś pad o podpis' });
+    if (scenario === 'superseded') {
+      fireEvent.click(await enabledButton('Poproś pad o podpis'));
+      await waitFor(() => expect(window.sessionStorage.getItem(
+        REMOTE_PAD_REQUEST_TARGETS_STORAGE_KEY,
+      )).toContain(padRequestId));
+      await waitFor(() => expect(button).toBeDisabled());
+      pad.requestId = foreignId;
+    }
+    pad.strokes = makePrivateSubmittedStrokes(foreignId);
+    await waitFor(() => expect(pad.polls + pad.consumes).toBeGreaterThan(1));
+    expect(pad.consumes).toBe(0);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(pad.strokes).not.toBeNull();
+    expect(screen.queryByText(/Wybrany odcisk/u)).not.toBeInTheDocument();
+  });
+
+  it('resumes its private request after remounting the same document', async () => {
+    const pad = installPrivatePad();
+    const first = await renderPage();
+    await signingCanvas();
+    fireEvent.click(await enabledButton('Poproś pad o podpis'));
+    await waitFor(() => expect(window.sessionStorage.getItem(
+      REMOTE_PAD_REQUEST_TARGETS_STORAGE_KEY,
+    )).toBe(JSON.stringify({ [padRequestId]: `${DOCUMENT_ID}:${SOURCE_ID}` })));
+    first.unmount();
+    pad.strokes = makePrivateSubmittedStrokes(padRequestId);
+    await renderPage();
+    expect(await screen.findByText('Wybrany odcisk: strona 1')).toBeVisible();
+    expect(pad.consumes).toBe(1);
+  });
+
+  it('keeps polling the shared pad tray without a private request binding', async () => {
+    installSharedTrayHandlers();
+    await renderPage();
+    expect(await screen.findByRole('button', { name: /^Podpisy: /u })).toBeVisible();
+  });
+
   it('stays connected and keeps private pad strokes that arrive before the page is ready', async () => {
     const requestId = '66666666-6666-4666-8666-666666666666';
     const createdAt = new Date().toISOString();
+    window.sessionStorage.setItem(
+      REMOTE_PAD_REQUEST_TARGETS_STORAGE_KEY,
+      JSON.stringify({ [requestId]: `${DOCUMENT_ID}:${SOURCE_ID}` }),
+    );
     let consumeCalls = 0;
     let storedStrokes: ReturnType<typeof makePrivateSubmittedStrokes> | null =
       makePrivateSubmittedStrokes(requestId);
@@ -1140,7 +1252,7 @@ describe('DocumentSigningPage', () => {
               createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
               lastPolledAt: new Date().toISOString(),
-              currentRequest: null,
+              currentRequest: storedStrokes ? { requestId, documentTitle: document.title } : null,
             },
           },
         }),
@@ -1204,14 +1316,9 @@ describe('DocumentSigningPage', () => {
     }
   });
 
-  it('materializes private pad strokes when consume resolves before the request response', async () => {
+  it('leaves early strokes on the pad until the request response identifies their target', async () => {
     const requestId = '66666666-6666-4666-8666-666666666666';
     const createdAt = new Date().toISOString();
-    let consumeCalls = 0;
-    let markConsumeStarted: (() => void) | undefined;
-    const consumeStarted = new Promise<void>((resolve) => {
-      markConsumeStarted = resolve;
-    });
     let markRequestStarted: (() => void) | undefined;
     const requestStarted = new Promise<void>((resolve) => {
       markRequestStarted = resolve;
@@ -1235,7 +1342,7 @@ describe('DocumentSigningPage', () => {
               createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
               lastPolledAt: new Date().toISOString(),
-              currentRequest: null,
+              currentRequest: storedStrokes ? { requestId, documentTitle: document.title } : null,
             },
           },
         }),
@@ -1252,11 +1359,6 @@ describe('DocumentSigningPage', () => {
         });
       }),
       http.post('/api/pad-sessions/:sessionId/consume', async () => {
-        consumeCalls += 1;
-        if (consumeCalls === 1) {
-          markConsumeStarted?.();
-          await requestStarted;
-        }
         const submittedStrokes = storedStrokes;
         storedStrokes = null;
         return HttpResponse.json({
@@ -1272,12 +1374,11 @@ describe('DocumentSigningPage', () => {
     try {
       await renderPage();
       await signingCanvas();
-      await consumeStarted;
 
       fireEvent.click(await enabledButton('Poproś pad o podpis'));
       await requestStarted;
-      await new Promise((resolve) => window.setTimeout(resolve, 50));
-
+      await new Promise((resolve) => window.setTimeout(resolve, 1450));
+      expect(storedStrokes).not.toBeNull();
       releaseRequest?.();
       expect(await screen.findByText('Wybrany odcisk: strona 1')).toBeVisible();
     } finally {
@@ -1312,7 +1413,7 @@ describe('DocumentSigningPage', () => {
               createdAt,
               expiresAt: new Date(Date.now() + 14_400_000).toISOString(),
               lastPolledAt: new Date().toISOString(),
-              currentRequest: null,
+              currentRequest: storedStrokes ? { requestId, documentTitle: document.title } : null,
             },
           },
         }),
